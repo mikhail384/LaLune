@@ -2,7 +2,7 @@
 
 <img src="https://count.owenewans.org/Endlad2/LaLune?theme=moebooru&notitle" alt="count" />
 
-Кроссплатформенный VPN-клиент для протокола **CSQTT**. Единый Flutter UI,
+Кроссплатформенный VPN-клиент для протоколов **CSQTT** & **ToTS**. Единый Flutter UI,
 платформенные бэкенды на Rust / Kotlin / Swift, поддержка десктопа,
 мобильных устройств и роутеров OpenWRT / KeeneticOS.
 
@@ -313,6 +313,7 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 
 ## Авторы
 
-- **LaLune** — [@Endlad7373](https://github.com/Endlad2)
+- **LaLune** — [@Endlad7373](https://github.com/Endlad2) & **LaLune Team**
 - **CSQTT** — [@amurcanov](https://github.com/amurcanov)
+  
 
