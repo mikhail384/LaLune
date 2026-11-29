@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Настройки OpenWRT. Device ID хранится отдельно и прокидывается через API.
 

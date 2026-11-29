@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # ARM64 OpenWRT build. Builds CSQTT, CSQTTR and pinned CSQTT 2.1.9 from
 # source, packs them into one ZIP and embeds that ZIP in the backend binary.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // IPv4 / TCP / UDP wire format helpers for the userspace tunnel. Foundation
 // only: this file is compiled and tested off-device as well as in the app.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Protocol registry: CSQTT, CSQTTR и ToTS.
 // Device ID передаётся только ядру CSQTT 2.1.9.

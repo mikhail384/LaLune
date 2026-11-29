@@ -455,6 +455,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-version.outputs.build_ref }}
+      - name: Licenses (SPDX headers match NOTICE)
+        run: python3 scripts/check_licenses.py
       - name: Syntax (POSIX sh), LuCI RPC bridge and architecture mapping
         run: |
           set -euo pipefail

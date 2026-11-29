@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # Builds and runs the off-device tests for the userspace tunnel data plane
 # (TCP stack, UDP NAT, DNS wire format). Linux + the Swift toolchain vendored

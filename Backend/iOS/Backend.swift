@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // LaLune backend для iOS 17+.
 // HTTP-сервер на 127.0.0.1:1062, ядро CSQTT в процессе приложения, VK через

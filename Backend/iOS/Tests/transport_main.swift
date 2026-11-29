@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Автономные тесты чистых частей iOS-транспорта: Ipv4Routing и IncyConfig.
 // Запускаются на Linux без Xcode и без Network.framework:

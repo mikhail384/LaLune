@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // OpenWRT VPN runtime. The backend owns a dedicated TUN (lalune0). Router and
 // LAN traffic are selected with nftables marks (iptables only as legacy fallback) and policy-routed into that TUN;

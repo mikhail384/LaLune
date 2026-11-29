@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // VPN: TUN-интерфейс, UDP-мост к ядру, маршруты, DNS, bypass.
 // отправляют трафик на локальный SOCKS-прокси через tun2socks-подобный мост.

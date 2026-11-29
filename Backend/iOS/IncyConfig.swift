@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Сборка deeplink-а для стороннего приложения incy: именно оно поднимает
 // системный VPN, а мы отдаём ему адрес своего SOCKS5-прокси и список

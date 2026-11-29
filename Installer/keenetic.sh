@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # keenetic.sh — автоматический установщик LaLune для KeeneticOS (Entware/OPKG).
 # Оптимизирован для моделей без USB (KN-3012 Speedster, KN-3110 Air) и с USB (Giga, Titan, Hopper, Viva).

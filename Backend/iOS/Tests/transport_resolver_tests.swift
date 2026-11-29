@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Тесты TunnelResolver на Linux: чистый Foundation-код, поэтому Network.framework
 // не нужен. Вместо настоящего UDP NAT подставляем FakeNat, который отвечает

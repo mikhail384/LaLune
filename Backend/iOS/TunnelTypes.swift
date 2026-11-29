@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Types shared by the iOS userspace tunnel: packet pump, TCP stack, UDP NAT,
 // DNS resolver and SOCKS5 frontend. Foundation only so the pure parts can be

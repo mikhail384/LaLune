@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Главная страница: hero, как это работает, развёртывание, скачать,
 // поддержка, донаты, авторы, ограничения интернета.
@@ -608,7 +608,7 @@ class _HomePageState extends State<HomePage>
         ),
         const SizedBox(height: 28),
         Text(
-          'PolyForm Noncommercial License 1.0.0 · 2026',
+          'Apache License 2.0 · 2026',
           style: TextStyle(
             fontSize: 12,
             color: Colors.white.withOpacity(0.4),

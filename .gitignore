@@ -26,6 +26,10 @@ Frontend/.dart_tool-sdk/
 Frontend/.dart_tool/
 Frontend/.flutter-plugins
 Frontend/.flutter-plugins-dependencies
+# Сайт собирается тем же Flutter; артефакты локального analyze/pub get.
+Site/.dart_tool/
+Site/.flutter-plugins
+Site/.flutter-plugins-dependencies
 Frontend/.packages
 Frontend/build/
 Frontend/.pub-cache/

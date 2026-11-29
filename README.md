@@ -288,11 +288,26 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 
 ## Лицензия
 
-**PolyForm Noncommercial License 1.0.0**
+**Код LaLune — Apache License 2.0** (см. `LICENSE` и `LICENSES/Apache-2.0.txt`).
 
-Проект является строго некоммерческим исследовательским инструментом.
-Любая продажа, перепродажа, интеграция в платные сервисы или извлечение
-прибыли на базе данного кода запрещены.
+Исключения перечислены в `NOTICE`:
+
+| Компонент | Лицензия |
+|---|---|
+| LaLune (весь код репозитория) | Apache 2.0 |
+| Шрифт Nunito (`Assets/fonts/`) | SIL Open Font License 1.1 |
+| CSQTT и CSQTTR (`Core/csqtt-link/`, `Core/csqtt_decode.lua`, `Core/SmartTunnel.lua`) | PolyForm Noncommercial 1.0.0 |
+| ToTS | Apache 2.0 |
+
+Тексты лицензий лежат в `LICENSES/`:
+
+- `LICENSES/Apache-2.0.txt`
+- `LICENSES/OFL-1.1.txt` — Nunito
+- `LICENSES/PolyForm-Noncommercial-1.0.0.txt` — CSQTT/CSQTTR
+
+Код протокола CSQTT/CSQTTR лицензирован только для некоммерческого
+использования; для коммерческого нужно отдельное разрешение его авторов.
+Остальная часть LaLune, включая ToTS, — Apache 2.0.
 
 Ядро CSQTT: [github.com/Endlad2/csqtt-core](https://github.com/Endlad2/csqtt-core)
 

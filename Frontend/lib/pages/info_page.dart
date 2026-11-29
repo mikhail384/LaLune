@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 
 import 'dart:math' as math;
 
@@ -244,6 +244,25 @@ class _InfoPageState extends ConsumerState<InfoPage> {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 4),
                   child: Text('И все участники LaLune & ToTS team'),
+                ),
+              ]),
+              const SizedBox(height: 18),
+
+              _block('Лицензии', [
+                _kv('LaLune', 'Apache 2.0'),
+                _kv('ToTS', 'Apache 2.0'),
+                _kv('CSQTT / CSQTTR', 'PolyForm Noncommercial 1.0.0'),
+                _kv('Шрифт Nunito', 'SIL OFL 1.1'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    'Код LaLune распространяется по Apache 2.0. Шрифт и протоколы '
+                    'лицензированы отдельно — полные тексты в NOTICE и LICENSES/.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: Colors.white.withOpacity(0.55)),
+                  ),
                 ),
               ]),
               const SizedBox(height: 18),

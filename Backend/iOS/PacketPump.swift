@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // UDP-мост до ядра CSQTT. Ядро живёт в том же процессе и обменивается с
 // userspace-транспортом сырыми IPv4-пакетами через loopback UDP-сокет.

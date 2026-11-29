@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 """Run with Python Playwright and an installed Chrome: python tests/panel_browser.py."""
 
 import json

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 // Device ID применяется только для CSQTT 2.1.9.
 
 const int kDefaultWorkers = 9;

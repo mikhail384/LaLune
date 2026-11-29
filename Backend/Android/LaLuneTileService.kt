@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Плитка Quick Settings («шторка»): запускает последний выбранный конфиг и
 // отключает активное подключение.

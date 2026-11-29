@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: Apache-2.0
 #
 # Universal OpenWRT backend build for the architectures that are NOT covered by
 # the dedicated SDK scripts (build.sh = aarch64, build-ramips.sh = mipsel):

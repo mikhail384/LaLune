@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Self-contained test suite for the userspace tunnel data plane.
 // No XCTest: the script `run-tests.sh` compiles the production sources with

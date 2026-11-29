@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lalune/utils/vpn_label.dart';

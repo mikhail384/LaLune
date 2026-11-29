@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // MainActivity: поднимает Backend, подключает Flutter UI поверх,
 // отвечает за VPN-permission и notification-permission.

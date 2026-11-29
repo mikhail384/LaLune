@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // UDP NAT for the userspace tunnel: every SOCKS5 UDP association gets a local
 // ephemeral port, datagrams are rewritten between the application endpoint and

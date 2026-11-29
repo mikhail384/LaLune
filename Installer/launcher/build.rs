@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // build.rs — скачивает все ресурсы в OUT_DIR перед сборкой launcher'а.
 //

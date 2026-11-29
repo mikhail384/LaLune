@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // iOS-пояснение к схеме работы VPN: собственного системного туннеля у нас нет
 // (нет Apple Developer → нет NetworkExtension), поэтому LaLune поднимает

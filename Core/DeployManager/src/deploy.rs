@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // SSH execution layer. We deliberately shell out to the OS `ssh` client
 // instead of linking a native SSH library, so this binary builds on every

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // SOCKS5-фронтенд userspace-туннеля. Заменяет старый Socks5Server: тот ходил
 // в системный TUN, а этот — в собственный TCP-стек (TunnelTcpStack) и UDP NAT

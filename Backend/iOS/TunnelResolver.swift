@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // DNS через туннель. SOCKS5-клиенты присылают доменные имена (ATYP=0x03), а
 // TCP-стек умеет только IPv4-эндпоинты, поэтому имя надо разрешить, отправив

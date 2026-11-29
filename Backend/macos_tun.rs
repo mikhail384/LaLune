@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // macOS: utun-интерфейс через крейт `tun` + маршруты через `route`,
 // DNS через `networksetup`. Требует root (демон запускается через

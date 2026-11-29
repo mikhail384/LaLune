@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: Apache-2.0
 //
 // Минимальный HTTP-сервер на Network.framework (NWListener).
 // Парсит запрос, вызывает handler, отдаёт JSON-ответ.
