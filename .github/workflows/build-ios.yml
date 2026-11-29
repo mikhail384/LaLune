@@ -12,7 +12,7 @@ on:
         required: false
         type: string
   push:
-    branches: [main, master]
+    branches: [main, master, codex/ios-16-7-ipa-20261129]
     tags: ['v*']
   pull_request:
     branches: [main, master]
