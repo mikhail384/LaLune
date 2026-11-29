@@ -5,7 +5,7 @@
 
 import Foundation
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 final class CoreManager {
 
     static let shared = CoreManager()

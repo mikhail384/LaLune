@@ -2,7 +2,7 @@
 
 ## Требования
 
-- Xcode 15+, iOS 17.0+
+- Xcode 15+, iOS 16.7+
 - App Group `group.com.lalune`
 - Статические библиотеки ядра: `libcsqtt_ios_core.a`, `libcsqttr_ios_core.a`
   (кладутся в `Frontend/ios/Core/` шагом CI)

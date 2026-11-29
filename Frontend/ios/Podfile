@@ -9,7 +9,7 @@
 # fails with "Specs satisfying the `Flutter (from `Flutter`)` dependency were
 # found, but they required a higher minimum deployment target". Keep this in
 # sync with IPHONEOS_DEPLOYMENT_TARGET in project.yml.
-platform :ios, '17.0'
+platform :ios, '16.7'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'

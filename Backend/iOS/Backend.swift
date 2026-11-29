@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// LaLune backend для iOS 17+.
+// LaLune backend для iOS 16.7+.
 // HTTP-сервер на 127.0.0.1:1062, ядро CSQTT в процессе приложения, VK через
 // собственный WKWebView (VkWebViewController).
 //
@@ -20,7 +20,7 @@ import Network
 import UIKit
 import UserNotifications
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 public final class Backend {
 
     public static let shared = Backend()

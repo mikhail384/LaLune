@@ -7,7 +7,7 @@
 
 import Foundation
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 enum CsqttLink {
     struct Info {
         let host: String

@@ -10,7 +10,7 @@
 import UIKit
 import Flutter
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
