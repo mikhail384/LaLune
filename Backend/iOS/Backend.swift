@@ -877,6 +877,7 @@ public final class Backend {
         let snapshot = makeTunnel().snapshot()
         return (200, json([
             "state": snapshot.state,
+            "phase": snapshot.phase,
             "connected": snapshot.connected,
             "uptimeSec": 0,
             "configId": snapshot.configId,

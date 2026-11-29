@@ -24,6 +24,7 @@ final class TunnelSession {
 
     struct Snapshot {
         var state: String
+        var phase: String
         var connected: Bool
         var message: String
         var configId: Int64
@@ -46,6 +47,7 @@ final class TunnelSession {
 
     // Guarded by `queue` unless stated otherwise.
     private var state = "disconnected"
+    private var phase = "idle"
     private var message = ""
     private var configId: Int64 = 0
     private var protocolName = "CSQTT"
@@ -53,10 +55,12 @@ final class TunnelSession {
     private var dnsServers: [String] = []
     private var running = false
     private var coreStarted = false
+    private var coreStopPending = false
     private var socksPort: UInt16 = 0
     private var incyOpened = false
     private var temporary = false
     private var callModeEnabled = true
+    private var pendingStart: ((Result<StartResult, Error>) -> Void)?
     private var rxBytes: UInt64 = 0
     private var txBytes: UInt64 = 0
 
@@ -75,6 +79,9 @@ final class TunnelSession {
     private var readyIP: String?
     private var readyDNS: [String] = []
     private var coreExitCode: Int32?
+    private var runGeneration: UInt64 = 0
+    private var probeAttempt: UUID?
+    private var probeConnection: TunnelTcpConnection?
 
     init(log: @escaping (String) -> Void,
          emit: @escaping ([String: Any]) -> Void,
@@ -88,7 +95,7 @@ final class TunnelSession {
 
     func snapshot() -> Snapshot {
         queue.sync {
-            Snapshot(state: state, connected: state == "connected",
+            Snapshot(state: state, phase: phase, connected: state == "connected",
                      message: message, configId: configId, socksPort: socksPort,
                      tunnelIP: tunnelIP, rxBytes: rxBytes, txBytes: txBytes,
                      activeConnections: socksServer?.activeConnections ?? 0,
@@ -121,14 +128,19 @@ final class TunnelSession {
                completion: @escaping (Result<StartResult, Error>) -> Void) {
         queue.async { [weak self] in
             guard let self = self else { return }
-            guard !self.running else {
-                completion(.failure(TunnelError.proxyFailure("VPN is already running")))
+            guard !self.running, !self.coreStarted, !self.coreStopPending else {
+                completion(.failure(TunnelError.proxyFailure("Другая сессия VPN ещё завершается")))
                 return
             }
             self.configId = id
             self.temporary = isTemporary
+            self.runGeneration &+= 1
+            self.pendingStart = completion
             self.setState("connecting", "Подключение")
-            self.startLocked(config: config, settings: settings, completion: completion)
+            self.setPhase("validating")
+            self.startLocked(config: config, settings: settings, completion: { [weak self] result in
+                self?.finishStart(result)
+            })
         }
     }
 
@@ -180,12 +192,13 @@ final class TunnelSession {
         self.resetReadiness()
         // The C log callback has no context pointer, so the sink looks the
         // active session up here before the core starts printing.
-        TunnelSession.active = self
+        TunnelSession.setActiveSession(self)
 
         // «Режим звонка» поднимается после старта ядра: до этого процесс и
         // так активен, а сессию звонка лучше держать как можно ближе к
         // моменту, когда приложение уйдёт в фон.
 
+        setPhase("starting-core")
         log("[TUNNEL] start protocol=\(self.protocolName) peer=\(peer) workers=\(workers)")
 
         installCoreLogHandler()
@@ -194,6 +207,7 @@ final class TunnelSession {
         let directDomains = routes.bypassDomains.joined(separator: ",")
         let listen = "127.0.0.1:\(coreListenPort)"
         let csqttr = self.protocolName.uppercased().hasPrefix("CSQTTR")
+        let runID = self.runGeneration
         self.coreStarted = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let code: Int32
@@ -228,9 +242,10 @@ final class TunnelSession {
                     true, false, directIPs.cString(using: .utf8), false
                 )
             }
-            self?.coreExited(code)
+            self?.coreExited(code, generation: runID)
         }
 
+        setPhase("waiting-for-core-config")
         waitForCoreReady(deadline: Date().addingTimeInterval(60)) { [weak self] result in
             guard let self = self else { return }
             switch result {
@@ -258,7 +273,7 @@ final class TunnelSession {
     private func installCoreLogHandler() {
         let callback: csqtt_log_callback = { pointer in
             guard let pointer = pointer else { return }
-            TunnelSession.active?.ingestCoreLine(String(cString: pointer))
+            TunnelSession.activeSession()?.ingestCoreLine(String(cString: pointer))
         }
         csqtt_set_log_callback(callback)
         csqttr_set_log_callback(callback)
@@ -266,7 +281,20 @@ final class TunnelSession {
 
     /// Only one session exists at a time; the C callback cannot capture `self`,
     /// so it looks the instance up here.
+    private static let activeLock = NSLock()
     private static weak var active: TunnelSession?
+
+    private static func setActiveSession(_ session: TunnelSession?) {
+        activeLock.lock()
+        active = session
+        activeLock.unlock()
+    }
+
+    private static func activeSession() -> TunnelSession? {
+        activeLock.lock()
+        defer { activeLock.unlock() }
+        return active
+    }
 
     private func ingestCoreLine(_ line: String) {
         log("[CORE] \(line)")
@@ -279,17 +307,22 @@ final class TunnelSession {
         readinessLock.unlock()
     }
 
-    private func coreExited(_ code: Int32) {
+    private func coreExited(_ code: Int32, generation: UInt64) {
         readinessLock.lock()
         coreExitCode = code
         readinessLock.unlock()
         queue.async { [weak self] in
             guard let self = self else { return }
+            guard self.runGeneration == generation else { return }
             self.coreStarted = false
+            TunnelSession.setActiveSession(nil)
             guard self.running else { return }
             self.log("[TUNNEL] ядро завершилось с кодом \(code)")
             self.teardownLocked()
+            self.setPhase("failed")
             self.setState("error", "Ядро завершилось (код \(code))")
+            self.finishStart(.failure(TunnelError.proxyFailure(
+                "Ядро завершилось до готовности туннеля (код \(code))")))
         }
     }
 
@@ -349,6 +382,8 @@ final class TunnelSession {
             return
         }
 
+        setPhase("starting-packet-bridge")
+        let generation = runGeneration
         let pump = PacketPump(host: "127.0.0.1", port: coreListenPort)
         let tcp = TunnelStackFactory.makeTcpStack(localAddress: localAddress) { packet in
             pump.send(packet)
@@ -374,18 +409,106 @@ final class TunnelSession {
             if !ready, let error = error {
                 self.log("[TUNNEL] UDP bridge failed: \(error)")
                 self.queue.async {
-                    guard self.running else { return }
+                    guard self.running, self.runGeneration == generation else { return }
                     self.teardownLocked()
+                    self.setPhase("failed")
                     self.setState("error", "Мост до ядра упал: \(error)")
+                    self.finishStart(.failure(TunnelError.proxyFailure(error)))
+                    self.stopCoreAfterFailure()
                 }
             }
         }
+        self.pump = pump
+        self.tcpStack = tcp
+        self.udpNat = nat
         guard pump.start() else {
             teardownLocked()
             fail("Не удалось открыть UDP-мост к ядру", completion: completion)
             return
         }
 
+        startTickTimer()
+        setPhase("checking-tunnel-data-plane")
+        verifyTunnelDataPlane(stack: tcp, targetIndex: 0,
+                              generation: generation) { [weak self] result in
+            guard let self = self, self.running,
+                  self.runGeneration == generation else { return }
+            switch result {
+            case .failure(let error):
+                self.teardownLocked()
+                self.fail(error.localizedDescription, completion: completion)
+            case .success:
+                self.startSocksAndIncy(completion: completion)
+            }
+        }
+    }
+
+    /// TUNCONF provides tunnel parameters; it does not prove that packets can
+    /// traverse the core. Verify a real TCP handshake before exposing SOCKS5.
+    private func verifyTunnelDataPlane(stack: TunnelTcpStack,
+                                       targetIndex: Int,
+                                       generation: UInt64,
+                                       completion: @escaping (Result<Void, Error>) -> Void) {
+        let targets: [(String, UInt16)] = [("1.1.1.1", 443), ("8.8.8.8", 443)]
+        guard running, runGeneration == generation else { return }
+        guard targetIndex < targets.count,
+              let address = PacketCodec.ipv4Address(targets[targetIndex].0) else {
+            completion(.failure(TunnelError.proxyFailure(
+                "Параметры туннеля получены, но контрольный TCP-запрос не прошёл")))
+            return
+        }
+
+        let target = targets[targetIndex]
+        let attempt = UUID()
+        probeAttempt = attempt
+        log("[PROBE] TCP через ядро → \(target.0):\(target.1)")
+        probeConnection = stack.open(
+            remote: IPv4Endpoint(address: address, port: target.1), timeout: 6
+        ) { [weak self] event in
+            guard let self = self else { return }
+            self.queue.async {
+                guard self.running, self.runGeneration == generation,
+                      self.probeAttempt == attempt else { return }
+                switch event {
+                case .connected:
+                    self.probeAttempt = nil
+                    self.probeConnection?.abort()
+                    self.probeConnection = nil
+                    self.log("[PROBE] TCP через ядро успешно")
+                    completion(.success(()))
+                case .failed, .closed:
+                    self.probeAttempt = nil
+                    self.probeConnection = nil
+                    self.verifyTunnelDataPlane(stack: stack,
+                                               targetIndex: targetIndex + 1,
+                                               generation: generation,
+                                               completion: completion)
+                case .data:
+                    break
+                }
+            }
+        }
+        queue.asyncAfter(deadline: .now() + 7) { [weak self] in
+            guard let self = self, self.running,
+                  self.runGeneration == generation, self.probeAttempt == attempt else { return }
+            self.probeAttempt = nil
+            self.probeConnection?.abort()
+            self.probeConnection = nil
+            self.log("[PROBE] таймаут TCP через ядро")
+            self.verifyTunnelDataPlane(stack: stack,
+                                       targetIndex: targetIndex + 1,
+                                       generation: generation,
+                                       completion: completion)
+        }
+    }
+
+    private func startSocksAndIncy(completion: @escaping (Result<StartResult, Error>) -> Void) {
+        guard let tcp = tcpStack, let nat = udpNat else {
+            teardownLocked()
+            fail("Стек пакетов не готов", completion: completion)
+            return
+        }
+        setPhase("starting-socks5")
         let resolver = TunnelResolver(nat: nat, servers: dnsServers)
         guard let routes = routing else {
             teardownLocked()
@@ -402,21 +525,16 @@ final class TunnelSession {
         do {
             port = try socks.start()
         } catch {
-            pump.stop()
             teardownLocked()
             fail("SOCKS5 не запустился: \(error.localizedDescription)", completion: completion)
             return
         }
 
-        self.pump = pump
-        self.tcpStack = tcp
-        self.udpNat = nat
         self.resolver = resolver
         self.socksServer = socks
         self.socksPort = port
         log("[PROXY] SOCKS5 на 127.0.0.1:\(port)")
 
-        startTickTimer()
         if callModeEnabled {
             let call = CallKeepAlive(log: { [weak self] line in self?.log(line) })
             if call.start() {
@@ -427,10 +545,7 @@ final class TunnelSession {
         }
 
         // Traffic bookkeeping for the UI.
-        emit(["type": "status", "state": "connected", "connected": true,
-              "configId": configId, "socks5Port": Int(port),
-              "message": "", "ts": Int(Date().timeIntervalSince1970)])
-
+        setPhase("opening-incy")
         let incy = makeIncyConfig(port: port)
         var opened = false
         if let url = incy.url(template: nil) {
@@ -441,7 +556,8 @@ final class TunnelSession {
             log("[INCY] не удалось открыть incy; импортируйте SOCKS5 127.0.0.1:\(port) вручную")
         }
         incyOpened = opened
-        setState("connected", "")
+        setPhase("connected")
+        setState("connected", opened ? "Прокси запущен, Incy открыт" : "Прокси готов; Incy не открылся")
 
         completion(.success(StartResult(port: port, incyOpened: opened,
                                         incyURL: incy.url(template: nil)?.absoluteString ?? "")))
@@ -482,11 +598,16 @@ final class TunnelSession {
     func stop(completion: (() -> Void)? = nil) {
         queue.async { [weak self] in
             guard let self = self else { completion?(); return }
-            guard self.running || self.coreStarted else {
+            guard self.running || self.coreStarted || self.coreStopPending else {
+                self.setPhase("idle")
                 self.setState("disconnected", "")
                 completion?()
                 return
             }
+            self.finishStart(.failure(TunnelError.tunnelNotReady))
+            guard !self.coreStopPending else { completion?(); return }
+            self.coreStopPending = self.coreStarted
+            self.setPhase("stopping")
             self.setState("disconnecting", "Отключение...")
             self.teardownLocked()
             DispatchQueue.global(qos: .userInitiated).async {
@@ -499,9 +620,14 @@ final class TunnelSession {
                 self.coreExitCode = -1
                 self.readinessLock.unlock()
                 self.queue.async {
+                    self.coreStarted = false
+                    self.coreStopPending = false
+                    TunnelSession.setActiveSession(nil)
+                    self.setPhase("idle")
                     self.setState("disconnected", "")
                     self.emit(["type": "status", "state": "disconnected",
                                "connected": false, "configId": 0,
+                               "phase": self.phase,
                                "ts": Int(Date().timeIntervalSince1970)])
                     completion?()
                 }
@@ -511,6 +637,9 @@ final class TunnelSession {
 
     /// Releases every resource of the current session. Called on `queue`.
     private func teardownLocked() {
+        probeAttempt = nil
+        probeConnection?.abort()
+        probeConnection = nil
         tickTimer?.cancel(); tickTimer = nil
         readyTimer?.cancel(); readyTimer = nil
         socksServer?.stop(); socksServer = nil
@@ -579,15 +708,53 @@ final class TunnelSession {
         message = newMessage
         emit(["type": "status", "state": newState,
               "connected": newState == "connected", "configId": configId,
+              "phase": phase,
               "message": newMessage, "socks5Port": Int(socksPort),
+              "ts": Int(Date().timeIntervalSince1970)])
+    }
+
+    private func setPhase(_ newPhase: String) {
+        guard phase != newPhase else { return }
+        phase = newPhase
+        log("[TUNNEL] phase=\(newPhase)")
+        emit(["type": "status", "state": state,
+              "connected": state == "connected", "configId": configId,
+              "phase": phase, "message": message,
+              "socks5Port": Int(socksPort),
               "ts": Int(Date().timeIntervalSince1970)])
     }
 
     private func fail(_ text: String,
                       completion: @escaping (Result<StartResult, Error>) -> Void) {
         log("[TUNNEL] startup failed: \(text)")
+        setPhase("failed")
         setState("error", text)
         completion(.failure(TunnelError.proxyFailure(text)))
+        stopCoreAfterFailure()
+    }
+
+    private func finishStart(_ result: Result<StartResult, Error>) {
+        guard let completion = pendingStart else { return }
+        pendingStart = nil
+        completion(result)
+    }
+
+    private func stopCoreAfterFailure() {
+        guard coreStarted, !coreStopPending else { return }
+        coreStopPending = true
+        let generation = runGeneration
+        let stopCore: () -> Void = protocolName.uppercased().hasPrefix("CSQTTR")
+            ? { _ = csqttr_stop() }
+            : { _ = csqtt_stop() }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            stopCore()
+            self?.queue.async {
+                guard let self = self, self.runGeneration == generation else { return }
+                self.coreStarted = false
+                self.coreStopPending = false
+                TunnelSession.setActiveSession(nil)
+            }
+        }
     }
 
     /// `"1.2.3.4:443"` -> 0x01020304; nil for hostnames (they stay in
