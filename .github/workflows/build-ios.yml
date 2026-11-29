@@ -514,7 +514,9 @@ jobs:
           retention-days: 30
 
       - name: Attach IPA to GitHub Release
-        if: always() && hashFiles('Frontend/ios/build/LaLune.ipa') != ''
+        # This workflow also builds diagnostic artifacts from feature branches.
+        # Keep those in Actions; publish an IPA only for an explicit version tag.
+        if: github.ref_type == 'tag' && always() && hashFiles('Frontend/ios/build/LaLune.ipa') != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

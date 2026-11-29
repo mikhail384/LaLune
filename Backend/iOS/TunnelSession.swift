@@ -70,11 +70,10 @@ final class TunnelSession {
     private var tickTimer: DispatchSourceTimer?
     private var readyTimer: DispatchSourceTimer?
 
-    /// Readiness bookkeeping shared with the core log callback.
+    /// Tunnel configuration received from the core, shared with its log callback.
     private let readinessLock = NSLock()
     private var readyIP: String?
     private var readyDNS: [String] = []
-    private var activeTicks = 0
     private var coreExitCode: Int32?
 
     init(log: @escaping (String) -> Void,
@@ -252,7 +251,6 @@ final class TunnelSession {
         readinessLock.lock()
         readyIP = nil
         readyDNS = []
-        activeTicks = 0
         coreExitCode = nil
         readinessLock.unlock()
     }
@@ -277,9 +275,6 @@ final class TunnelSession {
         if let ip = parsed.tunIP {
             readyIP = ip
             readyDNS = parsed.dns
-        }
-        if let active = parsed.active {
-            activeTicks = active > 0 ? activeTicks + 1 : 0
         }
         readinessLock.unlock()
     }
@@ -312,11 +307,14 @@ final class TunnelSession {
             self.readinessLock.lock()
             let ip = self.readyIP
             let dns = self.readyDNS
-            let ticks = self.activeTicks
             let exit = self.coreExitCode
             self.readinessLock.unlock()
 
-            if let ip = ip, ticks >= 3 {
+            // The core's "Активных" counter counts app TCP/UDP connections.
+            // It cannot become nonzero until SOCKS5 is running and Incy sends
+            // app traffic through it. Waiting for those ticks here deadlocks
+            // startup before the proxy is created.
+            if let ip = ip {
                 timer.cancel()
                 self.readyTimer = nil
                 completion(.success((ip, dns.isEmpty ? ["1.1.1.1", "8.8.8.8"] : dns)))
@@ -587,6 +585,7 @@ final class TunnelSession {
 
     private func fail(_ text: String,
                       completion: @escaping (Result<StartResult, Error>) -> Void) {
+        log("[TUNNEL] startup failed: \(text)")
         setState("error", text)
         completion(.failure(TunnelError.proxyFailure(text)))
     }
@@ -610,13 +609,11 @@ final class TunnelSession {
 
 // MARK: - Core log parsing
 
-/// Parses the two structured lines the core prints: tunnel parameters and
-/// per-second statistics.
+/// Parses the structured tunnel parameters printed by the core.
 enum CoreLogParser {
     struct Result {
         var tunIP: String?
         var dns: [String] = []
-        var active: Int?
     }
 
     private static let tunconf = try! NSRegularExpression(
@@ -624,9 +621,6 @@ enum CoreLogParser {
     private static let tunconfAlt = try! NSRegularExpression(
         pattern: #"Tunnel IP:\s*([\d.]+)(?:/\d+)?\s*\|\s*DNS:\s*([\d.,]+)"#,
         options: [.caseInsensitive])
-    private static let active = try! NSRegularExpression(
-        pattern: #"Активных:\s*(\d+)"#, options: [.caseInsensitive])
-
     static func parse(_ line: String) -> Result {
         var result = Result()
         let range = NSRange(line.startIndex..., in: line)
@@ -642,11 +636,6 @@ enum CoreLogParser {
                     .filter { !$0.isEmpty }
                 break
             }
-        }
-        if let match = active.firstMatch(in: line, range: range),
-           match.numberOfRanges >= 2,
-           let valueRange = Range(match.range(at: 1), in: line) {
-            result.active = Int(line[valueRange])
         }
         return result
     }
