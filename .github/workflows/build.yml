@@ -1063,10 +1063,6 @@ jobs:
           if [ -f release/macos/LaLune-macOS.dmg ]; then cp release/macos/LaLune-macOS.dmg release/assets/; fi
           cp release/token-fetcher/LaLuneTokenFetcher_Windows.zip release/assets/
           cp release/token-fetcher/LaLuneTokenFetcher_Linux.zip release/assets/
-          # Apache 2.0 §4(a): получатель бинарников должен получить текст
-          # лицензии, NOTICE и лицензии шрифта/протоколов.
-          cp LICENSE NOTICE release/assets/
-          tar -czf release/assets/LaLune-LICENSES.tar.gz LICENSES
 
           python - <<'PY'
           import hashlib, zipfile
