@@ -5,7 +5,7 @@
 
 ## Требования
 
-- iOS 17.0+
+- iOS 16.7+
 - App Group `group.com.lalune`
 - Network Extension entitlement
 - `SceneDelegate` (см. `SceneDelegate.swift`)
@@ -41,7 +41,7 @@ try Backend.shared.run()   // теперь throws
 
 ## Почему не в AppDelegate
 
-При использовании `SceneDelegate` (а он нужен для iOS 17+ с
+При использовании `SceneDelegate` (а он нужен для приложений с
 `UIApplicationSceneManifest`) `AppDelegate.window` **не устанавливается
 автоматически**. Если вызвать `Backend.shared.run()` в
 `didFinishLaunchingWithOptions`, окно будет `nil`, а любое исключение

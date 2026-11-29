@@ -3,7 +3,7 @@
 ## Требования
 
 - Xcode 15+
-- iOS 17.0+ target
+- iOS 16.7+ target
 - App Group `group.com.lalune`
 - Entitlements: Network Extension
 

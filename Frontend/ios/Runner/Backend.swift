@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// LaLune backend для iOS 17+.
+// LaLune backend для iOS 16.7+.
 // HTTP-сервер на 127.0.0.1:1062, NETunnelProviderManager, VK через
 // собственный WKWebView (VkWebViewController).
 //
@@ -14,7 +14,7 @@ import NetworkExtension
 import UIKit
 import UserNotifications
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 public final class Backend {
 
     public static let shared = Backend()

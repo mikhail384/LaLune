@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 //
-// LaLune Packet Tunnel for iOS 17+.
+// LaLune Packet Tunnel for iOS 16.7+.
 // CSQTT / CSQTTR are linked into the Network Extension as native static libs.
 // The core starts first; only after TUNCONF + 3 consecutive Active > 0
 // do we create the iOS tunnel interface and bridge packets to the core's UDP TUN.

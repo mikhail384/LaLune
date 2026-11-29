@@ -23,7 +23,7 @@
 import UIKit
 import WebKit
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 final class VkWebViewController: UIViewController, WKNavigationDelegate {
 
     // MARK: - Constants

@@ -14,7 +14,7 @@
 import Foundation
 import Network
 
-@available(iOS 17.0, *)
+@available(iOS 16.7, *)
 final class Socks5Server {
 
     private let port: UInt16
