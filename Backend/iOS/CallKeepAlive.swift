@@ -312,16 +312,29 @@ final class CallKeepAlive {
     }
 
     private func recordPermission() -> Permission {
-        switch AVAudioApplication.shared.recordPermission {
-        case .granted: return .granted
-        case .denied: return .denied
-        default: return .undetermined
+        if #available(iOS 17.0, *) {
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted: return .granted
+            case .denied: return .denied
+            default: return .undetermined
+            }
+        } else {
+            switch AVAudioSession.sharedInstance().recordPermission {
+            case .granted: return .granted
+            case .denied: return .denied
+            default: return .undetermined
+            }
         }
     }
 
     private func requestRecordPermission(_ completion: @escaping (Bool) -> Void) {
-        AVAudioApplication.requestRecordPermission { granted in
+        let handler: (Bool) -> Void = { granted in
             DispatchQueue.main.async { completion(granted) }
+        }
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission(completionHandler: handler)
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission(handler)
         }
     }
 }
