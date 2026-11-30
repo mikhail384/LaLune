@@ -111,15 +111,23 @@ final class TunnelSession {
                 return (false, "VPN is not connected")
             }
             let config = makeIncyConfig(port: socksPort)
-            let url = template == nil
-                ? config.subscriptionImportURL()
-                : config.url(template: template)
+            let url = template == nil ? config.routingProfileURL : config.url(template: template)
             guard let url = url else {
                 return (false, "cannot build incy url")
             }
             let opened = openURL(url)
             incyOpened = opened
             log("[INCY] \(opened ? "opened" : "could not open") \(url.absoluteString)")
+            if opened, template == nil, let connectURL = IncyConfig.connectURL {
+                let generation = runGeneration
+                queue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    guard let self = self, self.running,
+                          self.runGeneration == generation else { return }
+                    let connected = self.openURL(connectURL)
+                    self.incyOpened = connected
+                    self.log("[INCY] automatic connect command \(connected ? "sent" : "failed")")
+                }
+            }
             return (opened, url.absoluteString)
         }
     }
@@ -571,7 +579,10 @@ final class TunnelSession {
             fail("Не заданы маршруты", completion: completion)
             return
         }
+        // INCY keeps a saved SOCKS server between runs. Use the same port on
+        // every connect so its stored profile never points at a stale port.
         let socks = TunnelSocks5Server(
+            preferredPorts: [IncyConfig.socksPort],
             routing: routes,
             makeStack: { tcp },
             resolver: resolver,
@@ -604,20 +615,42 @@ final class TunnelSession {
         // Traffic bookkeeping for the UI.
         setPhase("opening-incy")
         let incy = makeIncyConfig(port: port)
-        var opened = false
-        if let url = incy.subscriptionImportURL() {
-            opened = openURL(url)
-            log("[INCY] \(opened ? "открыт" : "не открылся") \(url.absoluteString)")
+        guard let routingURL = incy.routingProfileURL,
+              let connectURL = IncyConfig.connectURL else {
+            setPhase("connected")
+            setState("connected", "Прокси запущен; не удалось подготовить команду Incy")
+            completion(.success(StartResult(port: port, incyOpened: false, incyURL: "")))
+            return
         }
-        if !opened {
-            log("[INCY] не удалось открыть incy; импортируйте SOCKS5 127.0.0.1:\(port) вручную")
-        }
-        incyOpened = opened
-        setPhase("connected")
-        setState("connected", opened ? "Прокси запущен, Incy открыт" : "Прокси готов; Incy не открылся")
 
-        completion(.success(StartResult(port: port, incyOpened: opened,
-                                        incyURL: incy.subscriptionImportURL()?.absoluteString ?? "")))
+        setPhase("opening-incy-routing")
+        let routingOpened = openURL(routingURL)
+        log("[INCY] routing profile \(routingOpened ? "sent" : "could not open") " +
+            "directIPs=\(incy.bypassArgument.split(separator: ",").count) " +
+            "directDomains=\(incy.domainArgument.split(separator: ",").count)")
+        incyOpened = routingOpened
+        setPhase("connecting-incy")
+
+        // Let INCY apply the routing profile before asking it to connect its
+        // saved LaLune SOCKS server. This keeps the normal path to one tap in
+        // LaLune and avoids reopening the server-import confirmation each run.
+        let generation = runGeneration
+        queue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self = self, self.running,
+                  self.runGeneration == generation else {
+                completion(.failure(TunnelError.tunnelNotReady))
+                return
+            }
+            let connectOpened = self.openURL(connectURL)
+            self.incyOpened = routingOpened && connectOpened
+            self.log("[INCY] automatic connect command \(connectOpened ? "sent" : "failed")")
+            self.setPhase("connected")
+            self.setState("connected", connectOpened
+                ? "Прокси готов; Incy подключается"
+                : "Прокси запущен; не удалось запустить Incy")
+            completion(.success(StartResult(port: port, incyOpened: self.incyOpened,
+                                            incyURL: connectURL.absoluteString)))
+        }
     }
 
     private func makeIncyConfig(port: UInt16) -> IncyConfig {

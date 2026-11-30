@@ -22,6 +22,10 @@ struct IncyConfig {
     /// profile in one documented import flow.
     static let subscriptionEndpoint =
         "http://127.0.0.1:1062/vpn/incy-subscription"
+    static let socksPort: UInt16 = 1180
+
+    /// INCY's documented command to start its currently selected server.
+    static let connectURL = URL(string: "incy://connect")
 
     // MARK: - Поля
 
@@ -100,6 +104,10 @@ struct IncyConfig {
         // encoding preserves `+`, `/` and `=` in standard base64.
         let safeData = IncyConfig.percentEncode(encoded, allowComma: false)
         return "incy://routing/onadd?data=\(safeData)"
+    }
+
+    var routingProfileURL: URL? {
+        URL(string: routingProfileLink)
     }
 
     /// Plain-text body accepted by INCY's subscription importer. The routing
