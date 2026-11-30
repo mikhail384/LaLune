@@ -111,13 +111,26 @@ final class TunnelSession {
                 return (false, "VPN is not connected")
             }
             let config = makeIncyConfig(port: socksPort)
-            guard let url = config.url(template: template) else {
+            let url = template == nil
+                ? config.subscriptionImportURL()
+                : config.url(template: template)
+            guard let url = url else {
                 return (false, "cannot build incy url")
             }
             let opened = openURL(url)
             incyOpened = opened
             log("[INCY] \(opened ? "opened" : "could not open") \(url.absoluteString)")
             return (opened, url.absoluteString)
+        }
+    }
+
+    /// Contents fetched by INCY when it imports the local subscription URL.
+    /// It contains no credentials, only the loopback SOCKS address and routing
+    /// exceptions derived from the selected peer and built-in service list.
+    func incySubscriptionContents() -> String? {
+        queue.sync {
+            guard state == "connected", socksPort != 0 else { return nil }
+            return makeIncyConfig(port: socksPort).subscriptionContents
         }
     }
 
@@ -584,7 +597,7 @@ final class TunnelSession {
         setPhase("opening-incy")
         let incy = makeIncyConfig(port: port)
         var opened = false
-        if let url = incy.url(template: nil) {
+        if let url = incy.subscriptionImportURL() {
             opened = openURL(url)
             log("[INCY] \(opened ? "открыт" : "не открылся") \(url.absoluteString)")
         }
@@ -596,7 +609,7 @@ final class TunnelSession {
         setState("connected", opened ? "Прокси запущен, Incy открыт" : "Прокси готов; Incy не открылся")
 
         completion(.success(StartResult(port: port, incyOpened: opened,
-                                        incyURL: incy.url(template: nil)?.absoluteString ?? "")))
+                                        incyURL: incy.subscriptionImportURL()?.absoluteString ?? "")))
     }
 
     private func makeIncyConfig(port: UInt16) -> IncyConfig {

@@ -287,6 +287,37 @@ func testIncyEncoding() {
                  "кириллица кодируется в UTF-8: \(cyrillicText)")
 }
 
+func testIncySubscriptionRoutingProfile() {
+    runner.suite("IncyConfig: подписка и обход ядра")
+
+    let config = IncyConfig(port: 1180,
+                            bypassCidrs: ["109.66.236.217/32"],
+                            bypassDomains: ["turn.vk.com", "vk.com"])
+    let contents = config.subscriptionContents
+    let lines = contents.split(separator: "\n").map(String.init)
+    runner.equal(lines.count, 2, "подписка содержит SOCKS-сервер и профиль маршрутов")
+    runner.equal(lines.first, "socks://127.0.0.1:1180#LaLune", "строка локального SOCKS")
+
+    guard lines.count == 2,
+          let parts = URLComponents(string: lines[1]),
+          let encoded = parts.queryItems?.first(where: { $0.name == "data" })?.value,
+          let data = Data(base64Encoded: encoded),
+          let profile = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        runner.check(false, "routing link содержит читаемый base64 JSON")
+        return
+    }
+    let directIPs = profile["DirectIp"] as? [String] ?? []
+    let directSites = profile["DirectSites"] as? [String] ?? []
+    runner.check(directIPs.contains("109.66.236.217/32"), "peer ядра исключён из прокси")
+    runner.check(directIPs.contains("127.0.0.0/8"), "loopback исключён из прокси")
+    runner.check(directSites.contains("turn.vk.com"), "TURN домен идёт напрямую")
+    runner.equal(profile["GlobalProxy"] as? String, "true", "остальной трафик остаётся в прокси")
+
+    runner.equal(config.subscriptionImportURL()?.absoluteString,
+                 "incy://add/http://127.0.0.1:1062/vpn/incy-subscription",
+                 "deeplink импортирует локальную подписку")
+}
+
 func testIncyTemplates() {
     runner.suite("IncyConfig: пользовательский шаблон")
 
@@ -358,6 +389,7 @@ struct TransportTests {
         testRoutingDomains()
         testIncyDefaultURL()
         testIncyEncoding()
+        testIncySubscriptionRoutingProfile()
         testIncyTemplates()
         testIncyDiagnostics()
         testResolverLiteralAndCache()

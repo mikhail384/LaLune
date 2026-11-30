@@ -131,7 +131,10 @@ final class HttpServer {
         }
 
         let (code, bodyStr) = handler(method, path, body)
-        sendResponse(conn, code: code, body: bodyStr, contentType: "application/json; charset=utf-8")
+        let contentType = path == "/vpn/incy-subscription"
+            ? "text/plain; charset=utf-8"
+            : "application/json; charset=utf-8"
+        sendResponse(conn, code: code, body: bodyStr, contentType: contentType)
     }
 
     private func sendResponse(_ conn: NWConnection, code: Int, body: String, contentType: String) {

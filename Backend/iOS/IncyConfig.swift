@@ -17,6 +17,12 @@ struct IncyConfig {
     static let defaultTemplate =
         "incy://add/socks://{host}:{port}#{name}"
 
+    /// The subscription endpoint is served by LaLune's local HTTP API. Using
+    /// a subscription lets INCY import both the SOCKS server and its routing
+    /// profile in one documented import flow.
+    static let subscriptionEndpoint =
+        "http://127.0.0.1:1062/vpn/incy-subscription"
+
     // MARK: - Поля
 
     /// Адрес, на котором слушает наш SOCKS5-прокси (loopback).
@@ -71,6 +77,42 @@ struct IncyConfig {
         return result.joined(separator: ",")
     }
 
+    /// A one-time routing profile that keeps the core's own network sockets
+    /// outside INCY's proxy, preventing the core UDP transport from looping
+    /// back into the local SOCKS server.
+    var routingProfileLink: String {
+        let profile: [String: Any] = [
+            "Name": "LaLune Core Bypass",
+            "GlobalProxy": "true",
+            "LastUpdated": String(Int(Date().timeIntervalSince1970)),
+            "DirectIp": bypassArgument.split(separator: ",").map(String.init),
+            "DirectSites": domainArgument.split(separator: ",").map(String.init),
+            "ProxyIp": [String](),
+            "ProxySites": [String](),
+            "BlockIp": [String](),
+            "BlockSites": [String](),
+        ]
+        guard let json = try? JSONSerialization.data(withJSONObject: profile, options: [.sortedKeys]) else {
+            return ""
+        }
+        let encoded = json.base64EncodedString()
+        // `data` query parameters are explicitly supported by INCY. Percent
+        // encoding preserves `+`, `/` and `=` in standard base64.
+        let safeData = IncyConfig.percentEncode(encoded, allowComma: false)
+        return "incy://routing/onadd?data=\(safeData)"
+    }
+
+    /// Plain-text body accepted by INCY's subscription importer. The routing
+    /// link follows the server link so both are installed from one URL.
+    var subscriptionContents: String {
+        let server = "socks://\(host):\(port)#\(name)"
+        return server + "\n" + routingProfileLink + "\n"
+    }
+
+    func subscriptionImportURL(endpoint: String = IncyConfig.subscriptionEndpoint) -> URL? {
+        URL(string: "incy://add/\(endpoint)")
+    }
+
     // MARK: - URL
 
     /// Собирает deeplink. `template == nil` — использовать стандартный шаблон.
@@ -112,6 +154,7 @@ struct IncyConfig {
             "host": host,
             "port": Int(port),
             "url": url(template: nil)?.absoluteString ?? "",
+            "subscriptionUrl": subscriptionImportURL()?.absoluteString ?? "",
             "bypassCount": bypassArgument.isEmpty ? 0 : bypassArgument.split(separator: ",").count,
             "domainCount": domainArgument.isEmpty ? 0 : domainArgument.split(separator: ",").count,
         ]

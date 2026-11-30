@@ -220,6 +220,11 @@ public final class Backend {
                 return vpnIncy(query: "")
             case ("POST", "/vpn/incy"):
                 return vpnIncy(query: query)
+            case ("GET", "/vpn/incy-subscription"):
+                guard let contents = makeTunnel().incySubscriptionContents() else {
+                    return (503, "LaLune tunnel is not connected\n")
+                }
+                return (200, contents)
             case ("GET", "/vpn/tunconf"):
                 return (200, "{}")
 
