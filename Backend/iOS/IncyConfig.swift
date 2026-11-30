@@ -12,10 +12,10 @@ struct IncyConfig {
 
     // MARK: - Шаблон
 
-    /// Шаблон по умолчанию: `{host}`, `{port}`, `{name}`, `{bypass}`,
-    /// `{bypassDomains}` подставляются с percent-encoding.
+    /// INCY imports a SOCKS server from a protocol URI in the path. The old
+    /// query-form (`?socks5=...`) opened INCY but was not a supported import.
     static let defaultTemplate =
-        "incy://add?socks5={host}:{port}&name={name}&bypass={bypass}&bypassDomains={bypassDomains}"
+        "incy://add/socks://{host}:{port}#{name}"
 
     // MARK: - Поля
 

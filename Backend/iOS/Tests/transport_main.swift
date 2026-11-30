@@ -232,13 +232,10 @@ func testIncyDefaultURL() {
         return
     }
     let text = url.absoluteString
-    runner.check(text.hasPrefix("incy://add?"), "схема incy://add: \(text)")
-    runner.check(text.contains("socks5=127.0.0.1:1080"), "socks5={host}:{port}")
-    runner.check(text.contains("name=LaLune"), "name подставлен")
-    runner.check(text.contains("bypass="), "bypass присутствует")
-    runner.check(text.contains("10.0.0.0%2F8"), "CIDR закодирован как %2F: \(text)")
+    runner.equal(text, "incy://add/socks://127.0.0.1:1080#LaLune",
+                 "INCY получает protocol URI SOCKS в пути add")
     runner.check(!text.contains("{"), "не осталось плейсхолдеров")
-    runner.check(text.contains("bypassDomains=vk.com"), "домены подставлены")
+    runner.check(!text.contains("?socks5="), "неиспользуемый query-формат не отправляется")
 
     // bypassArgument: пользовательские CIDR + локальные, без дублей.
     // 10.0.0.0/8 передан явно и входит в localCidrs, поэтому остаётся один раз,
@@ -262,8 +259,8 @@ func testIncyDefaultURL() {
                  "пустой bypass заменяется локальными диапазонами")
     runner.equal(empty.domainArgument, "", "пустой domainArgument")
     let emptyURL = empty.url(template: nil)?.absoluteString ?? ""
-    runner.check(emptyURL.contains("bypassDomains=&") || emptyURL.hasSuffix("bypassDomains="),
-                 "пустой bypassDomains остаётся пустым параметром: \(emptyURL)")
+    runner.equal(emptyURL, "incy://add/socks://127.0.0.1:1080#LaLune",
+                 "пустые исключения не ломают импорт SOCKS")
 }
 
 func testIncyEncoding() {
@@ -274,12 +271,8 @@ func testIncyEncoding() {
                             bypassCidrs: ["192.168.0.0/16"],
                             bypassDomains: ["vk.com", "userapi.com"])
     let text = config.url(template: nil)?.absoluteString ?? ""
-    runner.check(text.contains("name=my%20proxy%2C%20a%2Bb"),
-                 "пробел → %20, запятая → %2C, плюс → %2B: \(text)")
-    runner.check(text.contains("bypass=192.168.0.0%2F16,"),
-                 "CIDR: слэш экранирован, разделитель-запятая литеральная: \(text)")
-    runner.check(text.contains("bypassDomains=vk.com,userapi.com"),
-                 "домены разделены литеральной запятой: \(text)")
+    runner.check(text.contains("socks://127.0.0.1:1180#my%20proxy%2C%20a%2Bb"),
+                 "имя сервера percent-encoded после SOCKS URI: \(text)")
 
     // Хост со спецсимволами тоже экранируется.
     let weird = IncyConfig(host: "127.0.0.1&x=1", port: 1)
@@ -290,7 +283,7 @@ func testIncyEncoding() {
     // Кириллица в имени — в UTF-8 percent-encoding.
     let cyrillic = IncyConfig(port: 1080, name: "Луна")
     let cyrillicText = cyrillic.url(template: nil)?.absoluteString ?? ""
-    runner.check(cyrillicText.contains("name=%D0%9B%D1%83%D0%BD%D0%B0"),
+    runner.check(cyrillicText.contains("#%D0%9B%D1%83%D0%BD%D0%B0"),
                  "кириллица кодируется в UTF-8: \(cyrillicText)")
 }
 
@@ -339,7 +332,7 @@ func testIncyDiagnostics() {
                  "bypassCount учитывает локальные диапазоны и дедупликацию")
     runner.equal(diagnostics["domainCount"] as? Int, 2, "domainCount")
     let url = diagnostics["url"] as? String ?? ""
-    runner.check(url.hasPrefix("incy://add?"), "url присутствует в диагностике")
+    runner.check(url.hasPrefix("incy://add/socks://"), "url присутствует в диагностике")
 
     let empty = IncyConfig(port: 1080).diagnostics()
     runner.equal(empty["bypassCount"] as? Int, Ipv4Routing.localCidrs.count,
