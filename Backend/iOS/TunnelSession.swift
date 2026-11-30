@@ -353,16 +353,18 @@ final class TunnelSession {
                 completion(.success((ip, dns.isEmpty ? ["1.1.1.1", "8.8.8.8"] : dns)))
                 return
             }
-            if exit != nil {
+            if let exitCode = exit {
                 timer.cancel()
                 self.readyTimer = nil
-                completion(.failure(TunnelError.tunnelNotReady))
+                completion(.failure(TunnelError.proxyFailure(
+                    "Ядро завершилось до выдачи конфигурации туннеля (код \(exitCode))")))
                 return
             }
             if Date() >= deadline {
                 timer.cancel()
                 self.readyTimer = nil
-                completion(.failure(TunnelError.tunnelNotReady))
+                completion(.failure(TunnelError.proxyFailure(
+                    "Ядро не выдало конфигурацию туннеля за 60 секунд")))
             }
         }
         readyTimer = timer

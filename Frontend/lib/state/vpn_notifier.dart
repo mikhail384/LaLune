@@ -145,7 +145,14 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
       message: 'Подключение',
     );
     try {
-      await api.postJson('/vpn/connect', {'configId': configId});
+      // iOS may need up to 60 seconds to receive the tunnel configuration
+      // from the embedded core. The default API timeout is 30 seconds, which
+      // made the UI abandon a still-running startup and report a false timeout.
+      await api.postJson(
+        '/vpn/connect',
+        {'configId': configId},
+        timeout: const Duration(seconds: 110),
+      );
       unawaited(_refresh());
       return true;
     } catch (e) {
