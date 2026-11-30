@@ -49,6 +49,7 @@ final class TunnelSocks5Server {
 
     private let host: String
     private let preferredPorts: [UInt16]
+    private let log: (String) -> Void
     fileprivate let routing: Ipv4Routing
     private let makeStack: () -> TunnelTcpStack
     fileprivate let resolver: TunnelResolver
@@ -84,13 +85,15 @@ final class TunnelSocks5Server {
          routing: Ipv4Routing,
          makeStack: @escaping () -> TunnelTcpStack,
          resolver: TunnelResolver,
-         nat: TunnelUdpNat) {
+         nat: TunnelUdpNat,
+         log: @escaping (String) -> Void = { NSLog("%@", $0) }) {
         self.host = host
         self.preferredPorts = preferredPorts.isEmpty ? [0] : preferredPorts
         self.routing = routing
         self.makeStack = makeStack
         self.resolver = resolver
         self.nat = nat
+        self.log = log
     }
 
     // MARK: - Публичное состояние
@@ -245,6 +248,7 @@ final class TunnelSocks5Server {
         stateLock.unlock()
 
         connection.start(queue: queue)
+        log("[PROXY] SOCKS client accepted")
         session.begin()
     }
 
@@ -432,8 +436,10 @@ final class TunnelSocks5Server {
         private func dispatch(command: UInt8, host: String, literal: UInt32?, port: UInt16) {
             switch command {
             case TunnelSocks5Server.Socks.cmdConnect:
+                server?.log("[PROXY] SOCKS CONNECT request received")
                 connect(host: host, literal: literal, port: port)
             case TunnelSocks5Server.Socks.cmdUdpAssociate:
+                server?.log("[PROXY] SOCKS UDP ASSOCIATE request received")
                 associateUdp(host: host, literal: literal, port: port)
             case TunnelSocks5Server.Socks.cmdBind:
                 replyAndClose(TunnelSocks5Server.Socks.commandNotSupported)
@@ -497,12 +503,12 @@ final class TunnelSocks5Server {
                 case .ready:
                     self.established = true
                     self.cancelConnectTimer()
+                    self.server?.log("[PROXY] SOCKS CONNECT established via direct route")
                     self.sendReply(TunnelSocks5Server.Socks.succeeded, address: 0, port: 0) {
                         self.startDirectBridge()
                     }
                 case .failed(let error):
-                    NSLog("[PROXY] direct connect %@:%d failed: %@", host, Int(port),
-                          error.localizedDescription)
+                    self.server?.log("[PROXY] SOCKS CONNECT failed via direct route: \(error.localizedDescription)")
                     self.replyAndClose(TunnelSocks5Server.Socks.connectionRefused)
                 case .cancelled:
                     self.close()
@@ -530,6 +536,7 @@ final class TunnelSocks5Server {
                     case .connected:
                         self.established = true
                         self.cancelConnectTimer()
+                        server.log("[PROXY] SOCKS CONNECT established through CSQTT tunnel")
                         self.sendReply(TunnelSocks5Server.Socks.succeeded, address: 0, port: 0) {
                             self.pumpClientIntoTunnel()
                         }
@@ -539,8 +546,7 @@ final class TunnelSocks5Server {
                     case .closed:
                         self.close()
                     case .failed(let reason):
-                        NSLog("[PROXY] tunnel connect %@ failed: %@",
-                              remote.description, reason)
+                        server.log("[PROXY] SOCKS CONNECT failed through CSQTT tunnel: \(reason)")
                         self.replyAndClose(TunnelSocks5Server.Socks.connectionRefused)
                     }
                 }
@@ -705,6 +711,7 @@ final class TunnelSocks5Server {
             timer.schedule(deadline: .now() + TunnelSocks5Server.connectTimeout)
             timer.setEventHandler { [weak self] in
                 guard let self = self, !self.closed, !self.established else { return }
+                self.server?.log("[PROXY] SOCKS CONNECT timed out (reply=\(code))")
                 self.replyAndClose(code)
             }
             timer.resume()

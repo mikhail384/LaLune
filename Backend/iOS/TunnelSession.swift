@@ -130,7 +130,11 @@ final class TunnelSession {
     func incySubscriptionContents() -> String? {
         queue.sync {
             guard state == "connected", socksPort != 0 else { return nil }
-            return makeIncyConfig(port: socksPort).subscriptionContents
+            let config = makeIncyConfig(port: socksPort)
+            log("[INCY] subscription fetched; local SOCKS port=\(socksPort), " +
+                "direct IP rules=\(config.bypassArgument.split(separator: ",").count), " +
+                "direct domains=\(config.domainArgument.split(separator: ",").count)")
+            return config.subscriptionContents
         }
     }
 
@@ -212,7 +216,10 @@ final class TunnelSession {
         // моменту, когда приложение уйдёт в фон.
 
         setPhase("starting-core")
-        log("[TUNNEL] start protocol=\(self.protocolName) peer=\(peer) workers=\(workers)")
+        log("[TUNNEL] start protocol=\(self.protocolName) peer=\(peer) " +
+            "workers=\(workers) turnTransport=\(turnTransport) " +
+            "incyDirectIPRules=\(routes.bypassCidrs.count) " +
+            "incyDirectDomains=\(routes.bypassDomains.count)")
 
         installCoreLogHandler()
 
@@ -568,7 +575,8 @@ final class TunnelSession {
             routing: routes,
             makeStack: { tcp },
             resolver: resolver,
-            nat: nat
+            nat: nat,
+            log: { [weak self] line in self?.log(line) }
         )
         let port: UInt16
         do {
