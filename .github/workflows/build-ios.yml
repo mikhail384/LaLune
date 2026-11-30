@@ -112,6 +112,9 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.prepare-version.outputs.build_ref }}
 
+      - name: Run iOS tunnel unit tests
+        run: bash Backend/iOS/Tests/run-tests.sh
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:

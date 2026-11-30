@@ -418,6 +418,9 @@ final class TunnelSession {
                 }
             }
         }
+        pump.onSendError = { [weak self] error in
+            self?.log("[TUNNEL] UDP send to core failed: \(error)")
+        }
         self.pump = pump
         self.tcpStack = tcp
         self.udpNat = nat
@@ -428,17 +431,27 @@ final class TunnelSession {
         }
 
         startTickTimer()
-        setPhase("checking-tunnel-data-plane")
+        // A public TCP probe is diagnostic only: some networks block either
+        // probe host even when the user's chosen destination is reachable. Do
+        // not leave SOCKS/Incy disconnected while that optional check runs.
+        startSocksAndIncy(completion: completion)
+        guard running, runGeneration == generation else { return }
+        log("[PROBE] advisory TCP check running after SOCKS/Incy startup")
         verifyTunnelDataPlane(stack: tcp, targetIndex: 0,
                               generation: generation) { [weak self] result in
             guard let self = self, self.running,
                   self.runGeneration == generation else { return }
+            let stats = pump.statistics
             switch result {
             case .failure(let error):
-                self.teardownLocked()
-                self.fail(error.localizedDescription, completion: completion)
+                self.log("[PROBE] advisory check failed: \(error.localizedDescription); " +
+                         "core UDP datagrams tx=\(stats.sentDatagrams) " +
+                         "rx=\(stats.receivedDatagrams) sendErrors=\(stats.sendErrors); " +
+                         "session remains available for SOCKS traffic")
             case .success:
-                self.startSocksAndIncy(completion: completion)
+                self.log("[PROBE] advisory check passed; core UDP datagrams " +
+                         "tx=\(stats.sentDatagrams) rx=\(stats.receivedDatagrams) " +
+                         "sendErrors=\(stats.sendErrors)")
             }
         }
     }
@@ -476,7 +489,24 @@ final class TunnelSession {
                     self.probeConnection = nil
                     self.log("[PROBE] TCP через ядро успешно")
                     completion(.success(()))
-                case .failed, .closed:
+                case .failed(let reason):
+                    let stats = self.pump?.statistics
+                    self.log("[PROBE] \(target.0):\(target.1) failed: \(reason); " +
+                             "core UDP tx=\(stats?.sentDatagrams ?? 0) " +
+                             "rx=\(stats?.receivedDatagrams ?? 0) " +
+                             "sendErrors=\(stats?.sendErrors ?? 0)")
+                    self.probeAttempt = nil
+                    self.probeConnection = nil
+                    self.verifyTunnelDataPlane(stack: stack,
+                                               targetIndex: targetIndex + 1,
+                                               generation: generation,
+                                               completion: completion)
+                case .closed:
+                    let stats = self.pump?.statistics
+                    self.log("[PROBE] \(target.0):\(target.1) closed before handshake; " +
+                             "core UDP tx=\(stats?.sentDatagrams ?? 0) " +
+                             "rx=\(stats?.receivedDatagrams ?? 0) " +
+                             "sendErrors=\(stats?.sendErrors ?? 0)")
                     self.probeAttempt = nil
                     self.probeConnection = nil
                     self.verifyTunnelDataPlane(stack: stack,
@@ -494,7 +524,11 @@ final class TunnelSession {
             self.probeAttempt = nil
             self.probeConnection?.abort()
             self.probeConnection = nil
-            self.log("[PROBE] таймаут TCP через ядро")
+            let stats = self.pump?.statistics
+            self.log("[PROBE] \(target.0):\(target.1) TCP timeout; " +
+                     "core UDP tx=\(stats?.sentDatagrams ?? 0) " +
+                     "rx=\(stats?.receivedDatagrams ?? 0) " +
+                     "sendErrors=\(stats?.sendErrors ?? 0)")
             self.verifyTunnelDataPlane(stack: stack,
                                        targetIndex: targetIndex + 1,
                                        generation: generation,

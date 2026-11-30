@@ -13,6 +13,12 @@ import Network
 
 final class PacketPump {
 
+    struct Statistics {
+        let sentDatagrams: UInt64
+        let receivedDatagrams: UInt64
+        let sendErrors: UInt64
+    }
+
     // MARK: - Конфигурация
 
     private let host: String
@@ -31,6 +37,9 @@ final class PacketPump {
     private var connection: NWConnection?
     private var running = false
     private var receiving = false
+    private var sentDatagrams: UInt64 = 0
+    private var receivedDatagrams: UInt64 = 0
+    private var sendErrors: UInt64 = 0
 
     /// Входящая IPv4-датаграмма. Вызывается на внутренней очереди насоса;
     /// обработчик должен быть быстрым и не блокировать её.
@@ -38,6 +47,9 @@ final class PacketPump {
 
     /// Изменение состояния: `(работает, сообщение об ошибке или nil)`.
     var onStateChange: ((Bool, String?) -> Void)?
+
+    /// UDP writes that fail after the socket becomes ready.
+    var onSendError: ((String) -> Void)?
 
     // MARK: - Инициализация
 
@@ -120,7 +132,19 @@ final class PacketPump {
         let connection = running ? self.connection : nil
         lock.unlock()
         guard let connection = connection else { return }
-        connection.send(content: Data(packet), completion: .contentProcessed { _ in })
+        connection.send(content: Data(packet), completion: .contentProcessed { [weak self] error in
+            guard let self = self else { return }
+            self.lock.lock()
+            if error == nil {
+                self.sentDatagrams &+= 1
+            } else {
+                self.sendErrors &+= 1
+            }
+            self.lock.unlock()
+            if let error = error {
+                self.onSendError?(error.localizedDescription)
+            }
+        })
     }
 
     /// Закрывает сокет. Повторный вызов безопасен.
@@ -147,6 +171,14 @@ final class PacketPump {
         return running
     }
 
+    var statistics: Statistics {
+        lock.lock()
+        defer { lock.unlock() }
+        return Statistics(sentDatagrams: sentDatagrams,
+                          receivedDatagrams: receivedDatagrams,
+                          sendErrors: sendErrors)
+    }
+
     // MARK: - Приём
 
     private func beginReceiving(_ connection: NWConnection) {
@@ -168,6 +200,9 @@ final class PacketPump {
             guard let self = self else { return }
 
             if let data = data, !data.isEmpty {
+                self.lock.lock()
+                self.receivedDatagrams &+= 1
+                self.lock.unlock()
                 self.onDatagram?([UInt8](data))
             }
 

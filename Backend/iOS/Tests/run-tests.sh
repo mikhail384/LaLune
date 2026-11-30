@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Builds and runs the off-device tests for the userspace tunnel data plane
-# (TCP stack, UDP NAT, DNS wire format). Linux + the Swift toolchain vendored
-# under .swift-tools are required; nothing is written outside the repository.
+# (TCP stack, UDP NAT, DNS wire format). Uses the installed Swift toolchain,
+# falling back to the vendored Linux toolchain when needed.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-SWIFTC="${REPO_ROOT}/.swift-tools/swift-5.10.1-RELEASE-ubuntu22.04/usr/bin/swiftc"
+if command -v swiftc >/dev/null 2>&1; then
+  SWIFTC="$(command -v swiftc)"
+else
+  SWIFTC="${REPO_ROOT}/.swift-tools/swift-5.10.1-RELEASE-ubuntu22.04/usr/bin/swiftc"
+fi
 
 if [[ ! -x "${SWIFTC}" ]]; then
   echo "error: swiftc not found at ${SWIFTC}" >&2
