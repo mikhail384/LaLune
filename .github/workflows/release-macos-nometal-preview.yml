@@ -1,13 +1,13 @@
 name: Release macOS no-Metal preview
 on:
   push:
-    branches: [codex/release-macos-nometal-1]
+    branches: [codex/release-macos-nometal-2]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   release:
-    if: github.ref == 'refs/heads/codex/release-macos-nometal-1'
+    if: github.ref == 'refs/heads/codex/release-macos-nometal-2'
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -24,27 +24,36 @@ jobs:
           set -euo pipefail
           ./Mac/NoMetal/build.sh
           codesign --verify --deep --strict Output/LaLune-NoMetal.app
-          file Output/LaLune-NoMetal.app/Contents/MacOS/LaLune
+          lipo -verify_arch x86_64 Output/LaLune-NoMetal.app/Contents/MacOS/LaLune
+          lipo -verify_arch x86_64 Output/LaLune-NoMetal.app/Contents/Resources/lalune-backend
           ditto -c -k --sequesterRsrc --keepParent Output/LaLune-NoMetal.app Output/LaLune-macOS-NoMetal-Intel.zip
           cd Output
           shasum -a 256 LaLune-macOS-NoMetal-Intel.zip > LaLune-macOS-NoMetal-Intel.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaLune-macOS-NoMetal-Intel
+          path: |
+            Output/LaLune-macOS-NoMetal-Intel.zip
+            Output/LaLune-macOS-NoMetal-Intel.sha256
+          if-no-files-found: error
       - name: Publish preview release
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG=0.9.12-macos-nometal.1
+          TAG=0.9.12-macos-nometal.2
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists; refusing to overwrite it." >&2
             exit 1
           fi
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
-          Экспериментальная версия LaLune для Intel Mac с оригинальным интерфейсом, работающая без Metal и без Chrome. Требуется macOS с установленными Apple Command Line Tools (в том числе Python 3). При запуске служба VPN запрашивает пароль администратора.
+          Экспериментальная версия LaLune для Intel Mac с оригинальным интерфейсом, работающая без Metal и без Chrome. Сборка нацелена на macOS 12 Monterey и новее. Требуются Apple Command Line Tools (в том числе Python 3). При запуске служба VPN запрашивает пароль администратора.
 
           Сборка основана на исходниках LaLune 0.9.12 из коммита `412d9b37548a269690dffd214d4218195158516e` и не содержит более поздние изменения, включая ToTS. Приложение не нотариализовано.
 
-          Проверены сборка и запуск интерфейса на Intel Mac. Реальное VPN-подключение, Apple Silicon, подписки и работа с OpenWRT не проверены. Не используйте этот выпуск как замену стабильных сборок для других платформ.
+          GitHub Actions проверяет архитектуру и подпись приложения. Запуск интерфейса на macOS 12 требует отдельной проверки. Реальное VPN-подключение, Apple Silicon, подписки и работа с OpenWRT не проверены. Не используйте этот выпуск как замену стабильных сборок для других платформ.
           NOTES
           gh release create "$TAG" \
             Output/LaLune-macOS-NoMetal-Intel.zip \

@@ -2,10 +2,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FLUTTER="${FLUTTER:-flutter}"
+export MACOSX_DEPLOYMENT_TARGET=12.0
 if ! "$FLUTTER" --version | head -1 | grep -q 'Flutter 3\.24\.5 '; then
   echo 'Требуется Flutter 3.24.5; задайте путь через FLUTTER.' >&2; exit 1
 fi
-for tool in cargo swiftc curl unzip patch shasum; do command -v "$tool" >/dev/null || { echo "Не найден $tool" >&2; exit 1; }; done
+for tool in cargo swiftc curl unzip patch shasum xcrun; do command -v "$tool" >/dev/null || { echo "Не найден $tool" >&2; exit 1; }; done
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lalune-nometal.XXXXXX")"
 trap 'rm -rf "$TEMP_DIR"' EXIT
 REV=412d9b37548a269690dffd214d4218195158516e
@@ -35,10 +36,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -R "$FRONT/build/web" "$APP/Contents/Resources/web"
 cp "$ROOT/Mac/NoMetal/proxy.py" "$APP/Contents/Resources/proxy.py"
 cp "$SOURCE/Backend/Desktop/target/debug/lalune-backend" "$APP/Contents/Resources/lalune-backend"
-swiftc "$ROOT/Mac/NoMetal/webkit-launcher.swift" -swift-version 5 -o "$APP/Contents/MacOS/LaLune"
+swiftc "$ROOT/Mac/NoMetal/webkit-launcher.swift" -swift-version 5 -target "$(uname -m)-apple-macosx${MACOSX_DEPLOYMENT_TARGET}" -o "$APP/Contents/MacOS/LaLune"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>LaLune</string><key>CFBundleIdentifier</key><string>local.lalune.webkit</string><key>CFBundleName</key><string>LaLune</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>NSHighResolutionCapable</key><true/></dict></plist>
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>LaLune</string><key>CFBundleIdentifier</key><string>local.lalune.webkit</string><key>CFBundleName</key><string>LaLune</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>2</string><key>LSMinimumSystemVersion</key><string>12.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>
 PLIST
+for binary in "$APP/Contents/MacOS/LaLune" "$APP/Contents/Resources/lalune-backend"; do
+  minos="$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" || $1 == "version" { print $2; exit }')"
+  case "$minos" in
+    10.*|11.*|12.0|12.0.0) ;;
+    *) echo "Unexpected macOS deployment target for $binary: ${minos:-missing}" >&2; exit 1 ;;
+  esac
+done
+codesign --force --sign - "$APP/Contents/Resources/lalune-backend"
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Готово: $APP"
