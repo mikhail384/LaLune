@@ -201,3 +201,30 @@ struct IncyConfig {
         return output
     }
 }
+
+/// Local acknowledgement that INCY has established a SOCKS CONNECT through
+/// LaLune. Opening a URL only confirms that INCY launched; it does not prove
+/// that INCY imported or selected LaLune's proxy profile.
+enum IncyProfileStore {
+    private static let appGroup = "group.com.lalune"
+    private static let verifiedKey = "lalune.incy.localSocksProfileVerified.v2"
+
+    static var localSocksProfileVerified: Bool {
+        UserDefaults(suiteName: appGroup)?.bool(forKey: verifiedKey) ?? false
+    }
+
+    static func markLocalSocksProfileVerified() {
+        let defaults = UserDefaults(suiteName: appGroup)
+        defaults?.set(true, forKey: verifiedKey)
+        defaults?.synchronize()
+    }
+}
+
+enum IncyHandoffStep: Equatable {
+    case importProfileOnce
+    case connectSavedProfile
+
+    static func next(profileVerified: Bool) -> IncyHandoffStep {
+        profileVerified ? .connectSavedProfile : .importProfileOnce
+    }
+}

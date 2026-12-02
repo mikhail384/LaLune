@@ -847,12 +847,13 @@ public final class Backend {
             if !temporary {
                 saveSelectedConfigId(configId)
             }
-            log("[VPN] connected, SOCKS5 port \(started.port), incy \(started.incyOpened ? "opened" : "not opened")")
+            log("[VPN] local proxy ready, SOCKS5 port \(started.port), Incy handoff \(started.incyOpened ? "opened" : "not opened")")
             return (200, json([
-                "ok": true, "status": "connected",
+                "ok": true, "status": "connecting",
                 "socks5Port": Int(started.port),
                 "incyOpened": started.incyOpened,
                 "incyUrl": started.incyURL,
+                "incySocksProfileVerified": IncyProfileStore.localSocksProfileVerified,
             ]))
         case .failure(let error):
             let snapshot = session.snapshot()
@@ -891,6 +892,7 @@ public final class Backend {
             "socks5Port": Int(snapshot.socksPort),
             "tunnelIp": snapshot.tunnelIP,
             "incyOpened": snapshot.incyOpened,
+            "incySocksProfileVerified": snapshot.incySocksProfileVerified,
             "callMode": snapshot.callMode,
             "platform": "ios",
             "mode": "socks5-incy",
@@ -904,6 +906,7 @@ public final class Backend {
             "rxRate": 0, "txRate": 0,
             "activeSessions": snapshot.activeConnections,
             "socks5Port": Int(snapshot.socksPort),
+            "incySocksProfileVerified": snapshot.incySocksProfileVerified,
         ]))
     }
 

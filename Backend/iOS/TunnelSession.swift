@@ -34,6 +34,7 @@ final class TunnelSession {
         var txBytes: UInt64
         var activeConnections: Int
         var incyOpened: Bool
+        var incySocksProfileVerified: Bool
         /// "call" | "playback" | "off" — что именно держит приложение живым.
         var callMode: String
     }
@@ -100,6 +101,7 @@ final class TunnelSession {
                      tunnelIP: tunnelIP, rxBytes: rxBytes, txBytes: txBytes,
                      activeConnections: socksServer?.activeConnections ?? 0,
                      incyOpened: incyOpened,
+                     incySocksProfileVerified: IncyProfileStore.localSocksProfileVerified,
                      callMode: callKeepAlive?.statusDescription ?? "off")
         }
     }
@@ -111,14 +113,18 @@ final class TunnelSession {
                 return (false, "VPN is not connected")
             }
             let config = makeIncyConfig(port: socksPort)
-            let url = template == nil ? config.routingProfileURL : config.url(template: template)
+            let verified = IncyProfileStore.localSocksProfileVerified
+            let url = template == nil
+                ? (verified ? config.routingProfileURL : config.subscriptionImportURL())
+                : config.url(template: template)
             guard let url = url else {
                 return (false, "cannot build incy url")
             }
             let opened = openURL(url)
             incyOpened = opened
-            log("[INCY] \(opened ? "opened" : "could not open") \(url.absoluteString)")
-            if opened, template == nil, let connectURL = IncyConfig.connectURL {
+            let action = verified ? "routing profile" : "one-time SOCKS profile import"
+            log("[INCY] \(action) \(opened ? "opened" : "could not open"): \(url.absoluteString)")
+            if opened, verified, template == nil, let connectURL = IncyConfig.connectURL {
                 let generation = runGeneration
                 queue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                     guard let self = self, self.running,
@@ -137,7 +143,7 @@ final class TunnelSession {
     /// exceptions derived from the selected peer and built-in service list.
     func incySubscriptionContents() -> String? {
         queue.sync {
-            guard state == "connected", socksPort != 0 else { return nil }
+            guard running, socksPort != 0 else { return nil }
             let config = makeIncyConfig(port: socksPort)
             log("[INCY] subscription fetched; local SOCKS port=\(socksPort), " +
                 "direct IP rules=\(config.bypassArgument.split(separator: ",").count), " +
@@ -587,6 +593,21 @@ final class TunnelSession {
             makeStack: { tcp },
             resolver: resolver,
             nat: nat,
+            onConnectEstablished: { [weak self] in
+                guard let self = self else { return }
+                self.queue.async {
+                    guard self.running else { return }
+                    let wasVerified = IncyProfileStore.localSocksProfileVerified
+                    IncyProfileStore.markLocalSocksProfileVerified()
+                    if !wasVerified {
+                        self.log("[INCY] local SOCKS profile verified: CONNECT established through LaLune port \(self.socksPort)")
+                    }
+                    if self.state == "connecting" {
+                        self.setPhase("connected")
+                        self.setState("connected", "Incy передаёт соединение через LaLune")
+                    }
+                }
+            },
             log: { [weak self] line in self?.log(line) }
         )
         let port: UInt16
@@ -615,19 +636,55 @@ final class TunnelSession {
         // Traffic bookkeeping for the UI.
         setPhase("opening-incy")
         let incy = makeIncyConfig(port: port)
-        guard let routingURL = incy.routingProfileURL,
-              let connectURL = IncyConfig.connectURL else {
+        guard let connectURL = IncyConfig.connectURL else {
             setPhase("connected")
             setState("connected", "Прокси запущен; не удалось подготовить команду Incy")
             completion(.success(StartResult(port: port, incyOpened: false, incyURL: "")))
             return
         }
 
+        // INCY cannot be queried for its saved profile list. Until a real SOCKS
+        // CONNECT reaches this listener, do not assume that `incy://connect`
+        // selected LaLune: it may reconnect an unrelated Xray profile instead.
+        if IncyHandoffStep.next(
+            profileVerified: IncyProfileStore.localSocksProfileVerified
+        ) == .importProfileOnce {
+            guard let importURL = incy.subscriptionImportURL() else {
+                setPhase("failed")
+                fail("Не удалось подготовить ссылку импорта SOCKS5 для Incy", completion: completion)
+                return
+            }
+            setPhase("importing-incy-profile")
+            let opened = openURL(importURL)
+            incyOpened = opened
+            log("[INCY] one-time LaLune SOCKS subscription import \(opened ? "opened" : "could not open"): \(importURL.absoluteString)")
+            guard opened else {
+                teardownLocked()
+                fail("Не удалось открыть Incy для импорта профиля LaLune", completion: completion)
+                return
+            }
+            setPhase("awaiting-incy-profile")
+            setState("connecting", "Подтвердите добавление профиля LaLune в Incy один раз")
+            completion(.success(StartResult(port: port, incyOpened: opened,
+                                            incyURL: importURL.absoluteString)))
+            return
+        }
+
+        guard let routingURL = incy.routingProfileURL else {
+            setPhase("failed")
+            fail("Не удалось подготовить правила маршрутизации Incy", completion: completion)
+            return
+        }
         setPhase("opening-incy-routing")
         let routingOpened = openURL(routingURL)
         log("[INCY] routing profile \(routingOpened ? "sent" : "could not open") " +
             "directIPs=\(incy.bypassArgument.split(separator: ",").count) " +
             "directDomains=\(incy.domainArgument.split(separator: ",").count)")
+        guard routingOpened else {
+            teardownLocked()
+            fail("Incy не принял профиль обхода адреса CSQTT-сервера", completion: completion)
+            return
+        }
         incyOpened = routingOpened
         setPhase("connecting-incy")
 
@@ -642,12 +699,15 @@ final class TunnelSession {
                 return
             }
             let connectOpened = self.openURL(connectURL)
-            self.incyOpened = routingOpened && connectOpened
+            self.incyOpened = connectOpened
             self.log("[INCY] automatic connect command \(connectOpened ? "sent" : "failed")")
-            self.setPhase("connected")
-            self.setState("connected", connectOpened
-                ? "Прокси готов; Incy подключается"
-                : "Прокси запущен; не удалось запустить Incy")
+            guard connectOpened else {
+                self.teardownLocked()
+                self.fail("Не удалось отправить Incy команду подключения", completion: completion)
+                return
+            }
+            self.setPhase("waiting-for-incy-traffic")
+            self.setState("connecting", "Incy открыт; жду первый SOCKS-запрос через LaLune")
             completion(.success(StartResult(port: port, incyOpened: self.incyOpened,
                                             incyURL: connectURL.absoluteString)))
         }
@@ -799,6 +859,7 @@ final class TunnelSession {
         emit(["type": "status", "state": newState,
               "connected": newState == "connected", "configId": configId,
               "phase": phase,
+              "incySocksProfileVerified": IncyProfileStore.localSocksProfileVerified,
               "message": newMessage, "socks5Port": Int(socksPort),
               "ts": Int(Date().timeIntervalSince1970)])
     }
@@ -810,6 +871,7 @@ final class TunnelSession {
         emit(["type": "status", "state": state,
               "connected": state == "connected", "configId": configId,
               "phase": phase, "message": message,
+              "incySocksProfileVerified": IncyProfileStore.localSocksProfileVerified,
               "socks5Port": Int(socksPort),
               "ts": Int(Date().timeIntervalSince1970)])
     }

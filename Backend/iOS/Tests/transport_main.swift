@@ -316,6 +316,10 @@ func testIncySubscriptionRoutingProfile() {
     runner.equal(config.subscriptionImportURL()?.absoluteString,
                  "incy://add/http://127.0.0.1:1062/vpn/incy-subscription",
                  "deeplink импортирует локальную подписку")
+    runner.equal(IncyHandoffStep.next(profileVerified: false), .importProfileOnce,
+                 "без подтверждённого SOCKS CONNECT сначала импортируется профиль")
+    runner.equal(IncyHandoffStep.next(profileVerified: true), .connectSavedProfile,
+                 "после реального SOCKS CONNECT следующие запуски подключают сохранённый профиль")
     runner.equal(IncyConfig.connectURL?.absoluteString, "incy://connect",
                  "команда Incy автоматически подключает выбранный сервер")
     runner.equal(Int(IncyConfig.socksPort), 1180,

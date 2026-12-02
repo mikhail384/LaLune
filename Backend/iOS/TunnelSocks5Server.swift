@@ -54,6 +54,7 @@ final class TunnelSocks5Server {
     private let makeStack: () -> TunnelTcpStack
     fileprivate let resolver: TunnelResolver
     fileprivate let nat: TunnelUdpNat
+    private let onConnectEstablished: () -> Void
 
     /// Вся работа с состоянием сервера идёт на этой последовательной очереди.
     fileprivate let queue = DispatchQueue(label: "lalune.socks5.tunnel")
@@ -86,6 +87,7 @@ final class TunnelSocks5Server {
          makeStack: @escaping () -> TunnelTcpStack,
          resolver: TunnelResolver,
          nat: TunnelUdpNat,
+         onConnectEstablished: @escaping () -> Void = {},
          log: @escaping (String) -> Void = { NSLog("%@", $0) }) {
         self.host = host
         self.preferredPorts = preferredPorts.isEmpty ? [0] : preferredPorts
@@ -93,6 +95,7 @@ final class TunnelSocks5Server {
         self.makeStack = makeStack
         self.resolver = resolver
         self.nat = nat
+        self.onConnectEstablished = onConnectEstablished
         self.log = log
     }
 
@@ -504,6 +507,7 @@ final class TunnelSocks5Server {
                     self.established = true
                     self.cancelConnectTimer()
                     self.server?.log("[PROXY] SOCKS CONNECT established via direct route")
+                    self.server?.onConnectEstablished()
                     self.sendReply(TunnelSocks5Server.Socks.succeeded, address: 0, port: 0) {
                         self.startDirectBridge()
                     }
@@ -537,6 +541,7 @@ final class TunnelSocks5Server {
                         self.established = true
                         self.cancelConnectTimer()
                         server.log("[PROXY] SOCKS CONNECT established through CSQTT tunnel")
+                        server.onConnectEstablished()
                         self.sendReply(TunnelSocks5Server.Socks.succeeded, address: 0, port: 0) {
                             self.pumpClientIntoTunnel()
                         }
