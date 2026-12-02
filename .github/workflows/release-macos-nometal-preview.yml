@@ -24,8 +24,8 @@ jobs:
           set -euo pipefail
           ./Mac/NoMetal/build.sh
           codesign --verify --deep --strict Output/LaLune-NoMetal.app
-          lipo -verify_arch x86_64 Output/LaLune-NoMetal.app/Contents/MacOS/LaLune
-          lipo -verify_arch x86_64 Output/LaLune-NoMetal.app/Contents/Resources/lalune-backend
+          lipo Output/LaLune-NoMetal.app/Contents/MacOS/LaLune -verify_arch x86_64
+          lipo Output/LaLune-NoMetal.app/Contents/Resources/lalune-backend -verify_arch x86_64
           ditto -c -k --sequesterRsrc --keepParent Output/LaLune-NoMetal.app Output/LaLune-macOS-NoMetal-Intel.zip
           cd Output
           shasum -a 256 LaLune-macOS-NoMetal-Intel.zip > LaLune-macOS-NoMetal-Intel.sha256
