@@ -272,8 +272,12 @@ pub struct ToTsRuntimeStatus {
     pub virtual_ip: String,
     pub mtu: u16,
     pub workers_healthy: usize,
+    #[serde(default)]
+    pub workers_target: usize,
     pub tx_bytes: u64,
     pub rx_bytes: u64,
+    #[serde(default)]
+    pub updated_at: u64,
 }
 
 #[derive(Default)]

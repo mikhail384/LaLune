@@ -657,20 +657,7 @@ fn update_tots_metrics_from_line(state: &AppState, line: &str) {
     }
     if let Some(metrics) = vpn::parse_tots_status(line) {
         state.vpn.update_tots_metrics(metrics);
-        state.events.emit(Event::named(
-            "tots_stats",
-            json!({
-                "rxBytes": metrics.rx_bytes,
-                "txBytes": metrics.tx_bytes,
-                "workers": metrics.workers,
-                "workersTarget": metrics.workers_target,
-                "workersVk": metrics.workers_vk,
-                "workersJazz": metrics.workers_jazz,
-                "workersYaDocs": metrics.workers_ya_docs,
-                "workersMailDocs": metrics.workers_mail_docs,
-                "workersCups": metrics.workers_cups,
-            }),
-        ));
+        state.events.emit(Event::named("tots_stats", json!(state.vpn.stats())));
     }
 }
 
@@ -1294,7 +1281,14 @@ async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let active_id = *state.vpn.active_config_id.lock();
     let cfg_id = if active_id != 0 { active_id } else { selected_id };
     let s = state.vpn.status(cfg_id);
-    let stats = state.vpn.stats();
+    let tots = cfg_id != 0
+        && state.configs.get(cfg_id).ok().flatten()
+            .and_then(|config| ProtocolKind::from_id(&config.protocol)) == Some(ProtocolKind::Tots);
+    let mut stats = state.vpn.stats();
+    if tots && !stats.workers_available && stats.active_sessions == 0 && !s.connected {
+        stats.traffic_available = false;
+        stats.traffic_rates_available = false;
+    }
     let socks5_port = *state.socks5_port.read();
     let settings = state.settings.read();
     let socks5_host = if socks5_port == 0 {
@@ -1304,29 +1298,20 @@ async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     } else {
         "127.0.0.1"
     };
-    Json(json!({
-        "state": s.state,
-        "connected": s.connected,
-        "uptimeSec": s.uptime_sec,
-        "configId": s.config_id,
-        "message": s.message,
-        "since": s.since,
-        "rxBytes": stats.rx_bytes,
-        "txBytes": stats.tx_bytes,
-        "rxRate": stats.rx_rate,
-        "txRate": stats.tx_rate,
-        "workers": stats.workers,
-        "workersTarget": stats.workers_target,
-        "workersVk": stats.workers_vk,
-        "workersJazz": stats.workers_jazz,
-        "workersYaDocs": stats.workers_ya_docs,
-        "workersMailDocs": stats.workers_mail_docs,
-        "workersCups": stats.workers_cups,
-        "activeSessions": stats.active_sessions,
-        "socks5Port": socks5_port,
-        "socks5Host": socks5_host,
-        "socks5Mode": settings.desktop_socks5_mode,
-    }))
+    let mut response = json!(stats);
+    response.as_object_mut().unwrap().extend([
+        ("state".to_owned(), json!(s.state)),
+        ("connected".to_owned(), json!(s.connected)),
+        ("uptimeSec".to_owned(), json!(s.uptime_sec)),
+        ("configId".to_owned(), json!(s.config_id)),
+        ("message".to_owned(), json!(s.message)),
+        ("since".to_owned(), json!(s.since)),
+        ("tots".to_owned(), json!(tots)),
+        ("socks5Port".to_owned(), json!(socks5_port)),
+        ("socks5Host".to_owned(), json!(socks5_host)),
+        ("socks5Mode".to_owned(), json!(settings.desktop_socks5_mode)),
+    ]);
+    Json(response)
 }
 
 async fn vpn_reconnect(state: State<Arc<AppState>>) -> impl IntoResponse {
@@ -1344,23 +1329,11 @@ async fn vpn_stats(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let config_after = *state.vpn.active_config_id.lock();
     let stable = session_before == session_after && config_before == config_after;
     let socks5_port = *state.socks5_port.read();
-    Json(json!({
-        "rxBytes": s.rx_bytes,
-        "txBytes": s.tx_bytes,
-        "sessionId": if stable { session_before } else { String::new() },
-        "configId": if stable { config_before } else { 0 },
-        "rxRate": s.rx_rate,
-        "txRate": s.tx_rate,
-        "activeSessions": s.active_sessions,
-        "workers": s.workers,
-        "workersTarget": s.workers_target,
-        "workersVk": s.workers_vk,
-        "workersJazz": s.workers_jazz,
-        "workersYaDocs": s.workers_ya_docs,
-        "workersMailDocs": s.workers_mail_docs,
-        "workersCups": s.workers_cups,
-        "socks5Port": socks5_port,
-    }))
+    let mut response = json!(s);
+    response["sessionId"] = json!(if stable { session_before } else { String::new() });
+    response["configId"] = json!(if stable { config_before } else { 0 });
+    response["socks5Port"] = json!(socks5_port);
+    Json(response)
 }
 
 async fn vpn_tunconf(State(state): State<Arc<AppState>>) -> impl IntoResponse {

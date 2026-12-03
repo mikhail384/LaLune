@@ -27,6 +27,7 @@ class VpnStatus {
   final int workersMailDocs;
   final int workersCups;
   final int workersMax;
+  final int workersTelemost;
   final int activeSessions;
 
   const VpnStatus({
@@ -55,6 +56,7 @@ class VpnStatus {
     this.workersMailDocs = 0,
     this.workersCups = 0,
     this.workersMax = 0,
+    this.workersTelemost = 0,
     this.activeSessions = 0,
   });
 
@@ -64,15 +66,25 @@ class VpnStatus {
     uptimeSec: ((j['uptimeSec'] ?? 0) as num).toInt(),
     configId: ((j['configId'] ?? 0) as num).toInt(),
     message: (j['message'] ?? '') as String,
-    trafficAvailable: j['trafficAvailable'] != false,
-    trafficRatesAvailable: j['trafficRatesAvailable'] != false,
+    trafficAvailable:
+        (j['trafficAvailable'] ??
+            (j['rxBytes'] is num && j['txBytes'] is num)) ==
+        true,
+    trafficRatesAvailable:
+        (j['trafficRatesAvailable'] ??
+            (j['rxRate'] is num && j['txRate'] is num)) ==
+        true,
     tots: j['tots'] == true,
     rxBytes: ((j['rxBytes'] ?? 0) as num).toInt(),
     txBytes: ((j['txBytes'] ?? 0) as num).toInt(),
     rxRate: ((j['rxRate'] ?? 0) as num).toInt(),
     txRate: ((j['txRate'] ?? 0) as num).toInt(),
     workersAvailable:
-        (j['workersAvailable'] ?? j.containsKey('workers')) == true,
+        (j['workersAvailable'] ??
+            (j['workers'] is num &&
+                j['workersTarget'] is num &&
+                (j['workersTarget'] as num) > 0)) ==
+        true,
     workerProvidersAvailable:
         (j['workerProvidersAvailable'] ?? j.containsKey('workersVk')) == true,
     workers: ((j['workers'] ?? 0) as num).toInt(),
@@ -92,6 +104,7 @@ class VpnStatus {
     workersMailDocs: ((j['workersMailDocs'] ?? 0) as num).toInt(),
     workersCups: ((j['workersCups'] ?? 0) as num).toInt(),
     workersMax: ((j['workersMax'] ?? 0) as num).toInt(),
+    workersTelemost: ((j['workersTelemost'] ?? 0) as num).toInt(),
     activeSessions: ((j['activeSessions'] ?? 0) as num).toInt(),
   );
 
@@ -121,6 +134,7 @@ class VpnStatus {
     int? workersMailDocs,
     int? workersCups,
     int? workersMax,
+    int? workersTelemost,
     int? activeSessions,
   }) => VpnStatus(
     state: state ?? this.state,
@@ -149,6 +163,7 @@ class VpnStatus {
     workersMailDocs: workersMailDocs ?? this.workersMailDocs,
     workersCups: workersCups ?? this.workersCups,
     workersMax: workersMax ?? this.workersMax,
+    workersTelemost: workersTelemost ?? this.workersTelemost,
     activeSessions: activeSessions ?? this.activeSessions,
   );
 

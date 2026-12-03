@@ -138,12 +138,12 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
-            "totsMailDocsEnabled", "totsCupsEnabled",
+            "totsMailDocsEnabled", "totsCupsEnabled", "totsMaxEnabled", "totsTelemostEnabled",
             "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
-            "totsMailDocsPercent", "totsCupsPercent",
+            "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent",
             "totsVkAuthMode", "totsVkCallLinks",
             "totsJazzRoomName", "totsJazzRandomName",
-            "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
+            "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData", "totsMaxData", "totsTelemostData",
             "showCoreLogs", "ipRoutingMode", "ipRoutingIps",
         ],
     }
@@ -182,22 +182,38 @@ pub struct TotsUriConfig {
 
 fn default_tots_mtu() -> u16 { 1200 }
 
+const TOTS_PROVIDERS: [&str; 7] = ["vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost"];
+
 pub fn parse_tots_uri(link: &str) -> Result<TotsUriConfig> {
     let trimmed = link.trim();
-    let payload = trimmed.strip_prefix("tots://")
-        .or_else(|| trimmed.strip_prefix("ToTS://"))
+    let (_, payload) = trimmed.split_once("://")
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("tots"))
         .ok_or_else(|| anyhow!("invalid ToTS scheme"))?;
     let encoded = payload.trim();
     let bytes = URL_SAFE_NO_PAD.decode(encoded)
         .or_else(|_| URL_SAFE.decode(encoded))
         .map_err(|e| anyhow!("invalid ToTS base64: {e}"))?;
-    let cfg: TotsUriConfig = serde_json::from_slice(&bytes)
+    let mut cfg: TotsUriConfig = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow!("invalid ToTS JSON: {e}"))?;
     if cfg.version != 1 { return Err(anyhow!("unsupported ToTS version {}", cfg.version)); }
     if cfg.peer.trim().is_empty() || cfg.password.is_empty() || cfg.device_id.trim().is_empty() {
         return Err(anyhow!("incomplete ToTS config"));
     }
     if !(576..=1400).contains(&cfg.mtu) { return Err(anyhow!("invalid ToTS MTU")); }
+    if !TOTS_PROVIDERS.contains(&cfg.provider.as_str()) {
+        return Err(anyhow!("unsupported ToTS provider"));
+    }
+    let data = cfg.provider_data.as_object_mut()
+        .ok_or_else(|| anyhow!("ToTS provider_data must be an object"))?;
+    if !TOTS_PROVIDERS.iter().any(|name| data.contains_key(*name)) {
+        let flat = std::mem::take(data);
+        data.insert(cfg.provider.clone(), Value::Object(flat));
+    }
+    if !data.get(&cfg.provider).is_some_and(Value::is_object)
+        || data.iter().any(|(name, value)| !TOTS_PROVIDERS.contains(&name.as_str()) || !value.is_object())
+    {
+        return Err(anyhow!("invalid ToTS provider_data"));
+    }
     Ok(cfg)
 }
 
@@ -220,7 +236,7 @@ fn tots_vk_call_links(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn normalize_worker_percentages(entries: &[(&str, bool, i32, bool)]) -> Option<Value> {
+fn normalize_worker_percentages(primary: &str, entries: &[(&str, bool, i32, bool)]) -> Option<Value> {
     let active: Vec<_> = entries.iter()
         .filter(|(_, enabled, _, has_data)| *enabled && *has_data)
         .collect();
@@ -229,22 +245,20 @@ fn normalize_worker_percentages(entries: &[(&str, bool, i32, bool)]) -> Option<V
     let sum: i32 = active.iter().map(|(_, _, pct, _)| (*pct).clamp(0, 100)).sum();
     let mut out = Map::new();
     if sum <= 0 {
-        for (idx, (name, _, _, _)) in active.iter().enumerate() {
-            out.insert((*name).to_string(), Value::from(if idx == 0 { 100 } else { 0 }));
+        for (name, _, _, _) in active {
+            out.insert((*name).to_string(), Value::from(if *name == primary { 100 } else { 0 }));
         }
         return Some(Value::Object(out));
     }
 
-    let mut used = 0i32;
-    for (idx, (name, _, pct, _)) in active.iter().enumerate() {
-        let value = if idx + 1 == active.len() {
-            100 - used
-        } else {
-            let scaled = ((*pct).clamp(0, 100) * 100) / sum;
-            used += scaled;
-            scaled
-        };
-        out.insert((*name).to_string(), Value::from(value));
+    let mut scaled: Vec<_> = active.iter().map(|(name, _, pct, _)| {
+        let numerator = (*pct).clamp(0, 100) * 100;
+        (*name, numerator / sum, numerator % sum)
+    }).collect();
+    scaled.sort_by_key(|&(_, _, remainder)| std::cmp::Reverse(remainder));
+    let remainder = 100 - scaled.iter().map(|&(_, share, _)| share).sum::<i32>();
+    for (index, (name, share, _)) in scaled.into_iter().enumerate() {
+        out.insert(name.to_string(), Value::from(share + i32::from(index < remainder as usize)));
     }
     Some(Value::Object(out))
 }
@@ -300,6 +314,8 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_enabled),
+        ("max", settings.tots_max_enabled),
+        ("telemost", settings.tots_telemost_enabled),
     ];
     for (name, is_enabled) in enabled {
         if !is_enabled { provider_data.remove(name); }
@@ -321,6 +337,8 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("ya-docs", settings.tots_ya_docs_data.as_str(), settings.tots_ya_docs_enabled),
         ("mail-docs", settings.tots_mail_docs_data.as_str(), settings.tots_mail_docs_enabled),
         ("cups", settings.tots_cups_data.as_str(), settings.tots_cups_enabled),
+        ("max", settings.tots_max_data.as_str(), settings.tots_max_enabled),
+        ("telemost", settings.tots_telemost_data.as_str(), settings.tots_telemost_enabled),
     ] {
         if is_enabled {
             if let Some(value) = parse_json_object(raw) { provider_data.insert(name.into(), value); }
@@ -341,17 +359,19 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     let provider = if provider_data.contains_key(&parsed.provider) {
         parsed.provider.clone()
     } else {
-        ["vk", "jazz", "ya-docs", "mail-docs", "cups"].into_iter()
+        TOTS_PROVIDERS.into_iter()
             .find(|name| provider_data.contains_key(*name)).unwrap_or("vk").to_string()
     };
 
     let has = |name: &str| provider_data.contains_key(name);
-    let percentages = normalize_worker_percentages(&[
+    let percentages = normalize_worker_percentages(&provider, &[
         ("vk", settings.tots_vk_enabled, settings.tots_vk_percent, has("vk")),
         ("jazz", settings.tots_jazz_enabled, settings.tots_jazz_percent, has("jazz")),
         ("ya-docs", settings.tots_ya_docs_enabled, settings.tots_ya_docs_percent, has("ya-docs")),
         ("mail-docs", settings.tots_mail_docs_enabled, settings.tots_mail_docs_percent, has("mail-docs")),
         ("cups", settings.tots_cups_enabled, settings.tots_cups_percent, has("cups")),
+        ("max", settings.tots_max_enabled, settings.tots_max_percent, has("max")),
+        ("telemost", settings.tots_telemost_enabled, settings.tots_telemost_percent, has("telemost")),
     ]);
 
     let mut args = vec![
@@ -520,5 +540,32 @@ mod jazz_pool_validation_tests {
         });
         let error = validate_jazz_worker_capacity(&data, 1).unwrap_err().to_string();
         assert!(error.contains("does not match worker_rooms"));
+    }
+}
+
+#[cfg(test)]
+mod tots_profile_tests {
+    use super::*;
+
+    #[test]
+    fn loads_flat_and_keyed_telemost_profiles() {
+        let telemost = serde_json::json!({"join_link":"https://telemost.yandex.ru/j/123"});
+        for provider_data in [telemost.clone(), serde_json::json!({"telemost": telemost})] {
+            let payload = serde_json::json!({
+                "version": 1,
+                "peer": "192.0.2.1",
+                "webrtc_port": 7800,
+                "turn_port": 7801,
+                "password": "test-password",
+                "device_id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+                "provider": "telemost",
+                "provider_data": provider_data,
+            });
+            let raw_link = format!("TOTS://{}", URL_SAFE_NO_PAD.encode(payload.to_string()));
+            let config = ConfigItem { raw_link, ..ConfigItem::default() };
+            let args = build_tots_args(&config, &Settings::default()).unwrap();
+            assert!(args.windows(2).any(|pair| pair == ["--provider", "telemost"]));
+            assert!(args.windows(2).any(|pair| pair == ["--workers_percent", "{\"telemost\":100}"]));
+        }
     }
 }

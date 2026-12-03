@@ -16,8 +16,9 @@ use std::sync::atomic::AtomicU64;
 #[cfg(not(target_has_atomic = "64"))]
 use portable_atomic::AtomicU64;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use crate::core_manager::ToTsRuntimeStatus;
 use crate::events::{Event, EventBus};
 
 pub const CORE_LISTEN_PORT: u16 = 52230;
@@ -78,6 +79,18 @@ pub struct VpnStats {
     pub rx_rate: u64,
     pub tx_rate: u64,
     pub active_sessions: i32,
+    pub tots: bool,
+    pub workers: usize,
+    pub workers_target: usize,
+    pub workers_available: bool,
+    pub traffic_available: bool,
+    pub traffic_rates_available: bool,
+}
+
+struct ToTsSample {
+    status: ToTsRuntimeStatus,
+    measured_at: Instant,
+    rates: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -93,6 +106,7 @@ pub struct VpnRuntime {
     pub connecting: AtomicBool,
     pub rx_bytes: Arc<AtomicU64>,
     pub tx_bytes: Arc<AtomicU64>,
+    tots_sample: Mutex<Option<ToTsSample>>,
     pub session_id: Mutex<String>,
     pub active_config_id: Mutex<i64>,
     pub started_at: Arc<Mutex<Option<Instant>>>,
@@ -111,6 +125,7 @@ impl VpnRuntime {
             connecting: AtomicBool::new(false),
             rx_bytes: Arc::new(AtomicU64::new(0)),
             tx_bytes: Arc::new(AtomicU64::new(0)),
+            tots_sample: Mutex::new(None),
             session_id: Mutex::new(String::new()),
             active_config_id: Mutex::new(0),
             started_at: Arc::new(Mutex::new(None)),
@@ -140,13 +155,55 @@ impl VpnRuntime {
     }
 
     pub fn stats(&self) -> VpnStats {
+        let running = self.running.load(Ordering::Relaxed);
+        if let Some(sample) = self.tots_sample.lock().as_ref() {
+            let fresh = sample.measured_at.elapsed() <= Duration::from_secs(15);
+            let (rx_rate, tx_rate) = sample.rates.filter(|_| fresh).unwrap_or_default();
+            return VpnStats {
+                rx_bytes: sample.status.rx_bytes,
+                tx_bytes: sample.status.tx_bytes,
+                rx_rate,
+                tx_rate,
+                active_sessions: if running && fresh { sample.status.workers_healthy as i32 } else { 0 },
+                tots: true,
+                workers: if fresh { sample.status.workers_healthy } else { 0 },
+                workers_target: sample.status.workers_target,
+                workers_available: fresh && sample.status.connected,
+                traffic_available: sample.status.connected,
+                traffic_rates_available: fresh && sample.rates.is_some(),
+            };
+        }
         VpnStats {
             rx_bytes: self.rx_bytes.load(Ordering::Relaxed),
             tx_bytes: self.tx_bytes.load(Ordering::Relaxed),
             rx_rate: 0,
             tx_rate: 0,
-            active_sessions: if self.running.load(Ordering::Relaxed) { 1 } else { 0 },
+            active_sessions: i32::from(running),
+            tots: false,
+            workers: 0,
+            workers_target: 0,
+            workers_available: false,
+            traffic_available: true,
+            traffic_rates_available: true,
         }
+    }
+
+    pub fn update_tots_stats(&self, status: ToTsRuntimeStatus) {
+        let mut sample = self.tots_sample.lock();
+        if sample.as_ref().is_some_and(|previous| previous.status.updated_at == status.updated_at) {
+            return;
+        }
+        let rates = sample.as_ref().and_then(|previous| {
+            let elapsed = status.updated_at.checked_sub(previous.status.updated_at)?;
+            if !previous.status.connected || elapsed == 0 {
+                return None;
+            }
+            Some((
+                status.rx_bytes.checked_sub(previous.status.rx_bytes)? / elapsed,
+                status.tx_bytes.checked_sub(previous.status.tx_bytes)? / elapsed,
+            ))
+        });
+        *sample = Some(ToTsSample { status, measured_at: Instant::now(), rates });
     }
 
     pub async fn stop(&self) {
@@ -157,6 +214,7 @@ impl VpnRuntime {
 
     pub async fn stop_tun(&self) {
         self.running.store(false, Ordering::Release);
+        *self.tots_sample.lock() = None;
         self.session_id.lock().clear();
         *self.active_config_id.lock() = 0;
         // Remove policy routing/iptables first so no new packet is sent to a
@@ -266,11 +324,6 @@ pub fn start_external_tun(
         VPN_MARK, ROUTE_TABLE, TUN_NAME
     )));
     Ok(())
-}
-
-pub fn update_external_tun_stats(runtime: &VpnRuntime, rx_bytes: u64, tx_bytes: u64) {
-    runtime.rx_bytes.store(rx_bytes, Ordering::Relaxed);
-    runtime.tx_bytes.store(tx_bytes, Ordering::Relaxed);
 }
 
 struct OpenWrtRouting {

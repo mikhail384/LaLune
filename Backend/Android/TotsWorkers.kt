@@ -11,17 +11,17 @@ internal data class TotsWorkers(
     val bytes: TunnelBytes?,
 ) {
     companion object {
-        private val providerKeys = listOf("vk", "jazz", "ya_docs", "mail_docs", "cups", "max")
+        private val providerKeys = listOf("vk", "jazz", "ya_docs", "mail_docs", "cups", "max", "telemost")
         private val ansi = Regex("\u001b\\[[0-?]*[ -/]*[@-~]")
         private val counter = Regex(
-            """\b(rtt_p50_ms|tun_(?:rx|tx)_(?:bytes|mb)|workers(?:_target|_(?:vk|jazz|ya_docs|mail_docs|cups|max)(?:_target)?)?)=(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s|$)""",
+            """\b([a-z][a-z0-9_]*)=(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=[\s,;]|$)""",
         )
 
         fun parse(line: String): TotsWorkers? {
-            if (!line.contains("ToTS status")) return null
+            if (!line.contains("ToTS status") && !line.contains("ToTS worker pool ready")) return null
             val fields = counter.findAll(line.replace(ansi, ""))
                 .associate { it.groupValues[1] to it.groupValues[2] }
-            val active = fields["workers"]?.toIntOrNull() ?: return null
+            val active = (fields["workers"] ?: fields["workers_healthy"])?.toIntOrNull() ?: return null
             val target = fields["workers_target"]?.toIntOrNull() ?: return null
             if (target !in 1..256 || active !in 0..target) return null
 
@@ -30,8 +30,8 @@ internal data class TotsWorkers(
                     fields["workers_$key$suffix"]?.toIntOrNull()?.let { key to it }
                 }.toMap()
                 return values.takeIf {
-                    it.keys.containsAll(providerKeys.dropLast(1)) &&
-                        it.values.all { value -> value in 0..total } && it.values.sum() == total
+                    it.isNotEmpty() && it.values.all { value -> value in 0..total } &&
+                        it.values.sum() == total
                 }
             }
 

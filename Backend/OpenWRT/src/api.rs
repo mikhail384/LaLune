@@ -718,7 +718,7 @@ async fn vpn_connect(State(state): State<Arc<AppState>>, Json(body): Json<Connec
                 None
             };
             if let Some(status) = &tots_status {
-                vpn::update_external_tun_stats(&state2.vpn, status.rx_bytes, status.tx_bytes);
+                state2.vpn.update_tots_stats(status.clone());
             }
             let ready = if let Some(status) = &tots_status {
                 (status.connected && status.workers_healthy > 0
@@ -766,7 +766,7 @@ async fn vpn_connect(State(state): State<Arc<AppState>>, Json(body): Json<Connec
             while !core_stopped(&state2) && state2.vpn.running.load(std::sync::atomic::Ordering::Acquire) {
                 if kind == Core::ToTs {
                     if let Some(status) = state2.core.lock().as_ref().and_then(CoreProcess::tots_status) {
-                        vpn::update_external_tun_stats(&state2.vpn, status.rx_bytes, status.tx_bytes);
+                        state2.vpn.update_tots_stats(status);
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -830,15 +830,15 @@ async fn vpn_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         s.state = "connecting".into();
     }
     let socks5_port = *state.socks5_port.read();
-    Json(json!({
-        "state": s.state,
-        "connected": s.connected,
-        "uptimeSec": s.uptime_sec,
-        "configId": s.config_id,
-        "message": s.message,
-        "since": s.since,
-        "socks5Port": socks5_port,
-    }))
+    let mut response = json!(state.vpn.stats());
+    response["state"] = json!(s.state);
+    response["connected"] = json!(s.connected);
+    response["uptimeSec"] = json!(s.uptime_sec);
+    response["configId"] = json!(s.config_id);
+    response["message"] = json!(s.message);
+    response["since"] = json!(s.since);
+    response["socks5Port"] = json!(socks5_port);
+    Json(response)
 }
 
 async fn vpn_reconnect(state: State<Arc<AppState>>) -> impl IntoResponse {
@@ -856,16 +856,11 @@ async fn vpn_stats(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let config_after = *state.vpn.active_config_id.lock();
     let stable = session_before == session_after && config_before == config_after;
     let socks5_port = *state.socks5_port.read();
-    Json(json!({
-        "rxBytes": s.rx_bytes,
-        "txBytes": s.tx_bytes,
-        "sessionId": if stable { session_before } else { String::new() },
-        "configId": if stable { config_before } else { 0 },
-        "rxRate": s.rx_rate,
-        "txRate": s.tx_rate,
-        "activeSessions": s.active_sessions,
-        "socks5Port": socks5_port,
-    }))
+    let mut response = json!(s);
+    response["sessionId"] = json!(if stable { session_before } else { String::new() });
+    response["configId"] = json!(if stable { config_before } else { 0 });
+    response["socks5Port"] = json!(socks5_port);
+    Json(response)
 }
 
 async fn vpn_tunconf(State(state): State<Arc<AppState>>) -> impl IntoResponse {

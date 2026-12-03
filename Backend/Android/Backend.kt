@@ -838,12 +838,12 @@ class Backend(private val context: Context) {
                 put("keys", JSONArray(listOf(
                     "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
-                    "totsMailDocsEnabled", "totsCupsEnabled",
+                    "totsMailDocsEnabled", "totsCupsEnabled", "totsMaxEnabled", "totsTelemostEnabled",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
-                    "totsMailDocsPercent", "totsCupsPercent",
+                    "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent",
                     "totsVkAuthMode", "totsVkCallLinks",
                     "totsJazzRoomName", "totsJazzRandomName",
-                    "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData",
+                    "totsJazzData", "totsYaDocsData", "totsMailDocsData", "totsCupsData", "totsMaxData", "totsTelemostData",
                     "shareVpn", "showCoreLogs"
                 )))
                 put("linkPlaceholder", "tots://eyJ2ZXJzaW9uIjoxLC4uLn0")
@@ -1014,11 +1014,15 @@ class Backend(private val context: Context) {
         put("totsYaDocsEnabled", true)
         put("totsMailDocsEnabled", true)
         put("totsCupsEnabled", true)
+        put("totsMaxEnabled", true)
+        put("totsTelemostEnabled", true)
         put("totsVkPercent", 100)
         put("totsJazzPercent", 0)
         put("totsYaDocsPercent", 0)
         put("totsMailDocsPercent", 0)
         put("totsCupsPercent", 0)
+        put("totsMaxPercent", 0)
+        put("totsTelemostPercent", 0)
         put("totsVkAuthMode", "manual")
         put("totsVkCallLinks", "")
         put("totsJazzRoomName", "")
@@ -1027,6 +1031,8 @@ class Backend(private val context: Context) {
         put("totsYaDocsData", "")
         put("totsMailDocsData", "")
         put("totsCupsData", "")
+        put("totsMaxData", "")
+        put("totsTelemostData", "")
         put("enableSmartTunnel", false)
         put("showCoreLogs", false)
         put("shareVpn", false)
@@ -1046,7 +1052,7 @@ class Backend(private val context: Context) {
         s.put("autoApiWorkers", aw)
         s.put("totsWorkers", s.optInt("totsWorkers", 1).coerceIn(1, 256))
         s.put("totsMtu", s.optInt("totsMtu", 1200).coerceIn(576, 1400))
-        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent").forEach { key ->
+        listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent").forEach { key ->
             s.put(key, s.optInt(key, if (key == "totsVkPercent") 100 else 0).coerceIn(0, 100))
         }
         if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
@@ -1515,7 +1521,7 @@ class Backend(private val context: Context) {
         // expanding the URI into a long set of legacy CLI flags ourselves.
         val parsed = parseTots(rawLink)
         val cfg = JSONObject(parsed.getJSONObject("totsConfig").toString())
-        val providerNames = listOf("vk", "jazz", "ya-docs", "mail-docs", "cups")
+        val providerNames = listOf("vk", "jazz", "ya-docs", "mail-docs", "cups", "max", "telemost")
         val primaryFromConfig = cfg.optString("provider", "vk").trim().ifEmpty { "vk" }
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
         val isKeyedProviderData = providerNames.any { rawProviderData.has(it) }
@@ -1539,6 +1545,8 @@ class Backend(private val context: Context) {
             ProviderSetting("ya-docs", "totsYaDocsEnabled", "totsYaDocsPercent", 0),
             ProviderSetting("mail-docs", "totsMailDocsEnabled", "totsMailDocsPercent", 0),
             ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
+            ProviderSetting("max", "totsMaxEnabled", "totsMaxPercent", 0),
+            ProviderSetting("telemost", "totsTelemostEnabled", "totsTelemostPercent", 0),
         )
         fun overrideProvider(name: String, key: String) {
             val text = settings.optString(key, "").trim()
@@ -1562,6 +1570,8 @@ class Backend(private val context: Context) {
         overrideProvider("ya-docs", "totsYaDocsData")
         overrideProvider("mail-docs", "totsMailDocsData")
         overrideProvider("cups", "totsCupsData")
+        overrideProvider("max", "totsMaxData")
+        overrideProvider("telemost", "totsTelemostData")
 
         // ToTS treats every configured provider as a possible fallback. Remove
         // disabled providers *after* applying overrides so a stale override
@@ -1570,7 +1580,6 @@ class Backend(private val context: Context) {
             .forEach { providerData.remove(it.name) }
 
         val requestedWorkers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
-        val jazz = providerData.optJSONObject("jazz")
 
         if (settings.optBoolean("totsVkEnabled", true)) {
             var links = settings.optString("totsVkCallLinks", "")
@@ -1582,7 +1591,6 @@ class Backend(private val context: Context) {
                 }
             if (settings.optString("totsVkAuthMode", "manual") == "autoApi") {
                 val token = readVkToken() ?: throw IllegalArgumentException("Auto API requires VK token")
-                val workers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
                 val count = callCountForWorkers(
                     requestedWorkers,
                     settings.optInt("autoApiWorkers", DEFAULT_AUTO_API_WORKERS),
@@ -2018,13 +2026,17 @@ class Backend(private val context: Context) {
         val configId = LaLuneVpnService.snapshotConfigId
         val connected = vpnConnected
         val tots = LaLuneVpnService.usesNativeTun
-        val workers = if (connected) LaLuneVpnService.currentTotsWorkers() else null
+        val workers = if (tots) LaLuneVpnService.currentTotsWorkers() else null
         val sample = LaLuneVpnService.trafficSample()
         val stable = session.isNotEmpty() && session == LaLuneVpnService.snapshotSessionId
         val available = stable && sample != null
         val bytes = sample?.bytes?.takeIf { available }
-        val rates = trafficRates.sample(session, sample?.takeIf { available })
-        val byProvider = workers?.providers
+        val rates = trafficRates.sample(session, sample?.takeIf {
+            available && (!tots || android.os.SystemClock.elapsedRealtime() - it.atMs <=
+                LaLuneVpnService.TOTS_STATUS_MAX_AGE_MS)
+        })
+        val currentWorkers = workers?.takeIf { stable }
+        val byProvider = currentWorkers?.providers
         return JSONObject().apply {
             put("trafficAvailable", available)
             put("trafficRatesAvailable", connected && rates != null)
@@ -2035,20 +2047,21 @@ class Backend(private val context: Context) {
             put("txBytes", bytes?.tx ?: 0L)
             put("rxRate", if (connected) rates?.rx ?: 0L else 0L)
             put("txRate", if (connected) rates?.tx ?: 0L else 0L)
-            put("activeSessions", if (connected) workers?.active ?: LaLuneVpnService.snapshotActiveSessions else 0)
-            put("workersAvailable", workers != null)
-            put("tunnelRttMs", workers?.tunnelRttMs ?: 0)
+            put("activeSessions", if (connected && stable) currentWorkers?.active ?: LaLuneVpnService.snapshotActiveSessions else 0)
+            put("workersAvailable", currentWorkers != null)
+            put("tunnelRttMs", currentWorkers?.tunnelRttMs ?: 0)
             put("workerProvidersAvailable", byProvider != null)
-            put("workers", workers?.active ?: 0)
+            put("workers", currentWorkers?.active ?: 0)
             put("workersRequested", if (stable && tots) LaLuneVpnService.totsWorkersRequested else 0)
-            put("workersTarget", workers?.target ?: 0)
-            put("workerTargets", workers?.providerTargets?.let { JSONObject(it) } ?: JSONObject())
+            put("workersTarget", currentWorkers?.target ?: 0)
+            put("workerTargets", currentWorkers?.providerTargets?.let { JSONObject(it) } ?: JSONObject())
             put("workersVk", byProvider?.get("vk") ?: 0)
             put("workersJazz", byProvider?.get("jazz") ?: 0)
             put("workersYaDocs", byProvider?.get("ya_docs") ?: 0)
             put("workersMailDocs", byProvider?.get("mail_docs") ?: 0)
             put("workersCups", byProvider?.get("cups") ?: 0)
             put("workersMax", byProvider?.get("max") ?: 0)
+            put("workersTelemost", byProvider?.get("telemost") ?: 0)
             put("socks5Port", socks5Port)
         }
     }

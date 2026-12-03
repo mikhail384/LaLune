@@ -75,12 +75,16 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
         if (!connected && !_isConnectTransition(reportedState)) {
           _disconnectingSince = null;
         }
-        state = state.copyWith(
+        final connectedState = connected || _isConnectTransition(reportedState)
+            ? state
+            : VpnStatus(configId: state.configId, trafficAvailable: false);
+        state = connectedState.copyWith(
           state: reportedState,
           connected: connected,
           message: message,
         );
-      } else if (ev.type == 'event' && ev.data['name'] == 'tun_ready') {
+      } else if (ev.type == 'event' &&
+          (ev.data['name'] == 'tun_ready' || ev.data['name'] == 'tots_stats')) {
         _refresh();
       }
     });
@@ -143,6 +147,8 @@ class VpnNotifier extends StateNotifier<VpnStatus> {
       connected: false,
       configId: configId,
       message: 'Подключение',
+      trafficAvailable: false,
+      trafficRatesAvailable: false,
     );
     try {
       await api.postJson('/vpn/connect', {'configId': configId});

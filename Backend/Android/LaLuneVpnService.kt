@@ -105,16 +105,19 @@ class LaLuneVpnService : VpnService() {
         @Volatile private var workerSample: WorkerSample? = null
         @Volatile internal var totsWorkersRequested = 0
             private set
+        internal const val TOTS_STATUS_MAX_AGE_MS = 15_000L
 
-        private fun freshTotsSample(): WorkerSample? = workerSample?.takeIf {
-            it.session == snapshotSessionId && SystemClock.elapsedRealtime() - it.at <= 15_000
+        private fun sessionTotsSample(): WorkerSample? = workerSample?.takeIf {
+            it.session == snapshotSessionId
         }
 
-        internal fun currentTotsWorkers(): TotsWorkers? = freshTotsSample()?.value
+        internal fun currentTotsWorkers(): TotsWorkers? = sessionTotsSample()?.takeIf {
+            SystemClock.elapsedRealtime() - it.at <= TOTS_STATUS_MAX_AGE_MS
+        }?.value
 
         internal fun trafficSample(): TunnelTrafficSample? {
             if (usesNativeTun) {
-                val sample = freshTotsSample() ?: return null
+                val sample = sessionTotsSample() ?: return null
                 return sample.value.bytes?.let { TunnelTrafficSample(it, sample.at) }
             }
             return TunnelTrafficSample(
@@ -556,7 +559,9 @@ class LaLuneVpnService : VpnService() {
                         Log.i(TAG, line)
                         notifyLog(this@LaLuneVpnService, line, core = true)
                         if (generation == tunnelGeneration && session == snapshotSessionId) {
-                            TotsWorkers.parse(line)?.let {
+                            TotsWorkers.parse(line)?.takeIf {
+                                line.contains("ToTS status") || workerSample == null
+                            }?.let {
                                 workerSample = WorkerSample(session, SystemClock.elapsedRealtime(), it)
                                 updateNotification()
                             }

@@ -24,6 +24,7 @@ class TunnelMetrics extends StatelessWidget {
       ('mail_docs', 'Mail', status.workersMailDocs),
       ('cups', 'Cups', status.workersCups),
       ('max', 'MAX', status.workersMax),
+      ('telemost', 'Телемост', status.workersTelemost),
     ];
 
     return Container(
@@ -38,6 +39,10 @@ class TunnelMetrics extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (isTots) ...[
+            Text('ToTS', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 10),
+          ],
           if (status.trafficAvailable)
             Row(
               children: [
@@ -71,13 +76,12 @@ class TunnelMetrics extends StatelessWidget {
             ),
           if (isTots) ...[
             Divider(height: 22, color: Colors.white.withValues(alpha: 0.12)),
+            if (rtt > 0) ...[
+              _MetricRow(label: 'Пинг до VPS через ToTS', value: '$rtt мс'),
+              const SizedBox(height: 8),
+            ],
             _MetricRow(
-              label: 'Пинг до VPS через ToTS',
-              value: rtt > 0 ? '$rtt мс' : 'Ожидание',
-            ),
-            const SizedBox(height: 8),
-            _MetricRow(
-              label: 'Активные workers',
+              label: 'Активные воркеры',
               value:
                   status.workersAvailable
                       ? '${status.workers} / $target'
@@ -91,16 +95,20 @@ class TunnelMetrics extends StatelessWidget {
                   style: theme.textTheme.bodySmall?.copyWith(color: muted),
                 ),
               ),
-            if (status.workerProvidersAvailable) ...[
+            if (status.workerProvidersAvailable ||
+                status.workerTargets.isNotEmpty) ...[
               const SizedBox(height: 7),
               Wrap(
                 spacing: 12,
                 runSpacing: 4,
                 children: [
                   for (final (key, label, active) in paths)
-                    if (active > 0 || (status.workerTargets[key] ?? 0) > 0)
+                    if ((status.workerProvidersAvailable && active > 0) ||
+                        (status.workerTargets[key] ?? 0) > 0)
                       Text(
-                        status.workerTargets.containsKey(key)
+                        !status.workerProvidersAvailable
+                            ? '$label — / ${status.workerTargets[key]}'
+                            : status.workerTargets.containsKey(key)
                             ? '$label $active / ${status.workerTargets[key]}'
                             : '$label $active',
                         style: theme.textTheme.bodySmall?.copyWith(

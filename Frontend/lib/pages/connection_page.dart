@@ -411,7 +411,8 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
     final tunChecking = vpn.state == 'checking' && vpn.message == 'Проверка TUN';
     final visuallyConnected = vpn.connected || tunChecking;
     final isTots = vpn.tots || activeConfig?.isTots == true;
-    final showMetrics = (isTots && (vpn.connected || tunChecking)) ||
+    final showMetrics = (isTots && (vpn.connected ||
+            vpn.state == 'connecting' || vpn.state == 'checking')) ||
         (vpn.connected && (vpn.rxBytes > 0 || vpn.txBytes > 0 ||
             vpn.rxRate > 0 || vpn.txRate > 0 || !vpn.trafficAvailable));
 

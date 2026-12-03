@@ -15,9 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
-use std::time::Instant;
-#[cfg(target_os = "windows")]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::events::{Event, EventBus};
 
@@ -58,19 +56,18 @@ pub struct VpnStats {
     pub rx_rate: u64,
     pub tx_rate: u64,
     pub active_sessions: i32,
-    pub workers: u64,
-    pub workers_target: u64,
-    pub workers_vk: u64,
-    pub workers_jazz: u64,
-    pub workers_ya_docs: u64,
-    pub workers_mail_docs: u64,
-    pub workers_cups: u64,
+    pub traffic_available: bool,
+    pub traffic_rates_available: bool,
+    pub workers_available: bool,
+    #[serde(flatten)]
+    pub tots: TotsMetrics,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TotsMetrics {
-    pub rx_bytes: u64,
-    pub tx_bytes: u64,
+    #[serde(skip)]
+    traffic: Option<(u64, u64)>,
     pub workers: u64,
     pub workers_target: u64,
     pub workers_vk: u64,
@@ -78,6 +75,17 @@ pub struct TotsMetrics {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_max: u64,
+    pub workers_telemost: u64,
+    pub worker_providers_available: bool,
+    pub worker_targets: std::collections::BTreeMap<&'static str, u64>,
+    pub tunnel_rtt_ms: u64,
+}
+
+struct TotsSample {
+    metrics: TotsMetrics,
+    measured_at: Instant,
+    rates: Option<(u64, u64)>,
 }
 
 struct RateSample {
@@ -100,13 +108,7 @@ pub struct VpnRuntime {
     pub running: Arc<AtomicBool>,
     pub rx_bytes: Arc<AtomicU64>,
     pub tx_bytes: Arc<AtomicU64>,
-    pub workers: Arc<AtomicU64>,
-    pub workers_target: Arc<AtomicU64>,
-    pub workers_vk: Arc<AtomicU64>,
-    pub workers_jazz: Arc<AtomicU64>,
-    pub workers_ya_docs: Arc<AtomicU64>,
-    pub workers_mail_docs: Arc<AtomicU64>,
-    pub workers_cups: Arc<AtomicU64>,
+    tots_sample: Mutex<Option<TotsSample>>,
     rate_sample: Mutex<RateSample>,
     pub session_id: Mutex<String>,
     pub active_config_id: Mutex<i64>,
@@ -151,13 +153,7 @@ impl VpnRuntime {
             running: Arc::new(AtomicBool::new(false)),
             rx_bytes: Arc::new(AtomicU64::new(0)),
             tx_bytes: Arc::new(AtomicU64::new(0)),
-            workers: Arc::new(AtomicU64::new(0)),
-            workers_target: Arc::new(AtomicU64::new(0)),
-            workers_vk: Arc::new(AtomicU64::new(0)),
-            workers_jazz: Arc::new(AtomicU64::new(0)),
-            workers_ya_docs: Arc::new(AtomicU64::new(0)),
-            workers_mail_docs: Arc::new(AtomicU64::new(0)),
-            workers_cups: Arc::new(AtomicU64::new(0)),
+            tots_sample: Mutex::new(None),
             rate_sample: Mutex::new(RateSample {
                 sampled_at: Instant::now(),
                 rx_bytes: 0,
@@ -230,13 +226,7 @@ impl VpnRuntime {
     pub fn reset_stats(&self) {
         self.rx_bytes.store(0, Ordering::Relaxed);
         self.tx_bytes.store(0, Ordering::Relaxed);
-        self.workers.store(0, Ordering::Relaxed);
-        self.workers_target.store(0, Ordering::Relaxed);
-        self.workers_vk.store(0, Ordering::Relaxed);
-        self.workers_jazz.store(0, Ordering::Relaxed);
-        self.workers_ya_docs.store(0, Ordering::Relaxed);
-        self.workers_mail_docs.store(0, Ordering::Relaxed);
-        self.workers_cups.store(0, Ordering::Relaxed);
+        *self.tots_sample.lock() = None;
         *self.rate_sample.lock() = RateSample {
             sampled_at: Instant::now(),
             rx_bytes: 0,
@@ -247,37 +237,56 @@ impl VpnRuntime {
     }
 
     pub fn update_tots_worker_counts(&self, workers: u64, workers_target: u64) {
-        self.workers.store(workers, Ordering::Relaxed);
-        self.workers_target.store(workers_target, Ordering::Relaxed);
+        let mut sample = self.tots_sample.lock();
+        if sample.as_ref().is_none_or(|sample| sample.metrics.traffic.is_none()) {
+            *sample = Some(TotsSample {
+                metrics: TotsMetrics { workers, workers_target, ..TotsMetrics::default() },
+                measured_at: Instant::now(),
+                rates: None,
+            });
+        }
     }
 
     pub fn update_tots_metrics(&self, metrics: TotsMetrics) {
-        self.rx_bytes.store(metrics.rx_bytes, Ordering::Relaxed);
-        self.tx_bytes.store(metrics.tx_bytes, Ordering::Relaxed);
-        self.workers.store(metrics.workers, Ordering::Relaxed);
-        self.workers_target.store(metrics.workers_target, Ordering::Relaxed);
-        self.workers_vk.store(metrics.workers_vk, Ordering::Relaxed);
-        self.workers_jazz.store(metrics.workers_jazz, Ordering::Relaxed);
-        self.workers_ya_docs.store(metrics.workers_ya_docs, Ordering::Relaxed);
-        self.workers_mail_docs.store(metrics.workers_mail_docs, Ordering::Relaxed);
-        self.workers_cups.store(metrics.workers_cups, Ordering::Relaxed);
+        let now = Instant::now();
+        let mut sample = self.tots_sample.lock();
+        let rates = sample.as_ref().and_then(|previous| {
+            let elapsed = now.duration_since(previous.measured_at).as_secs_f64();
+            let (rx, tx) = metrics.traffic?;
+            let (last_rx, last_tx) = previous.metrics.traffic?;
+            if elapsed < 0.25 {
+                return previous.rates;
+            }
+            Some((
+                (rx.checked_sub(last_rx)? as f64 / elapsed) as u64,
+                (tx.checked_sub(last_tx)? as f64 / elapsed) as u64,
+            ))
+        });
+        *sample = Some(TotsSample { metrics, measured_at: now, rates });
     }
 
     pub fn stats(&self) -> VpnStats {
+        let running = self.running.load(Ordering::Relaxed);
+        if let Some(sample) = self.tots_sample.lock().as_ref() {
+            let fresh = sample.measured_at.elapsed() <= Duration::from_secs(15);
+            let (rx_bytes, tx_bytes) = sample.metrics.traffic.unwrap_or_default();
+            let (rx_rate, tx_rate) = sample.rates.filter(|_| fresh).unwrap_or_default();
+            return VpnStats {
+                rx_bytes,
+                tx_bytes,
+                rx_rate,
+                tx_rate,
+                active_sessions: if running && fresh { sample.metrics.workers as i32 } else { 0 },
+                traffic_available: sample.metrics.traffic.is_some(),
+                traffic_rates_available: fresh && sample.rates.is_some(),
+                workers_available: fresh,
+                tots: if fresh { sample.metrics.clone() } else { TotsMetrics::default() },
+            };
+        }
         let rx_bytes = self.rx_bytes.load(Ordering::Relaxed);
         let tx_bytes = self.tx_bytes.load(Ordering::Relaxed);
-        let workers = self.workers.load(Ordering::Relaxed);
-        let workers_target = self.workers_target.load(Ordering::Relaxed);
-        let workers_vk = self.workers_vk.load(Ordering::Relaxed);
-        let workers_jazz = self.workers_jazz.load(Ordering::Relaxed);
-        let workers_ya_docs = self.workers_ya_docs.load(Ordering::Relaxed);
-        let workers_mail_docs = self.workers_mail_docs.load(Ordering::Relaxed);
-        let workers_cups = self.workers_cups.load(Ordering::Relaxed);
         let mut sample = self.rate_sample.lock();
         let elapsed = sample.sampled_at.elapsed().as_secs_f64();
-        // Keep the last measured rate between ToTS's 5-second status lines.
-        // Reset to zero only after a genuinely idle interval; otherwise a
-        // 2-second UI poll would show a short speed spike followed by zero.
         if elapsed >= 0.25 && (rx_bytes != sample.rx_bytes || tx_bytes != sample.tx_bytes) {
             sample.rx_rate = (rx_bytes.saturating_sub(sample.rx_bytes) as f64 / elapsed) as u64;
             sample.tx_rate = (tx_bytes.saturating_sub(sample.tx_bytes) as f64 / elapsed) as u64;
@@ -288,26 +297,16 @@ impl VpnRuntime {
             sample.rx_rate = 0;
             sample.tx_rate = 0;
         }
-        let running = self.running.load(Ordering::Relaxed);
         VpnStats {
             rx_bytes,
             tx_bytes,
             rx_rate: sample.rx_rate,
             tx_rate: sample.tx_rate,
-            active_sessions: if workers_target > 0 {
-                i32::try_from(workers).unwrap_or(i32::MAX)
-            } else if running {
-                1
-            } else {
-                0
-            },
-            workers,
-            workers_target,
-            workers_vk,
-            workers_jazz,
-            workers_ya_docs,
-            workers_mail_docs,
-            workers_cups,
+            active_sessions: i32::from(running),
+            traffic_available: true,
+            traffic_rates_available: true,
+            workers_available: false,
+            tots: TotsMetrics::default(),
         }
     }
 
@@ -1036,46 +1035,72 @@ fn tracing_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-fn mb_to_bytes(value: f64) -> u64 {
-    if !value.is_finite() || value <= 0.0 {
-        return 0;
-    }
-    (value * 1_048_576.0).min(u64::MAX as f64).round() as u64
+fn strip_tots_ansi(line: &str) -> std::borrow::Cow<'_, str> {
+    static ANSI: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    ANSI.get_or_init(|| regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap())
+        .replace_all(line, "")
 }
 
-/// Parse the structured `tracing` status line emitted by tots-client.
-/// Example: `ToTS status tun_tx_mb=1.25 tun_rx_mb=2.5 workers=8 workers_target=10`.
-pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
-    if !line.to_ascii_lowercase().contains("tots status") {
+fn tots_worker_counts(line: &str) -> Option<(u64, u64)> {
+    let workers = tracing_field(line, "workers")
+        .or_else(|| tracing_field(line, "workers_healthy"))?
+        .parse::<u64>().ok()?;
+    let target = tracing_field(line, "workers_target")?.parse::<u64>().ok()?;
+    (target > 0 && target <= 256 && workers <= target).then_some((workers, target))
+}
+
+fn tots_traffic(line: &str) -> Option<(u64, u64)> {
+    let bytes = |key| tracing_field(line, key)?.parse::<u64>().ok();
+    let mib = |key| {
+        let bytes = tracing_field(line, key)?.parse::<f64>().ok()? * 1_048_576.0;
+        (bytes.is_finite() && bytes >= 0.0 && bytes < u64::MAX as f64)
+            .then(|| bytes.round() as u64)
+    };
+    bytes("tun_rx_bytes").zip(bytes("tun_tx_bytes"))
+        .or_else(|| mib("tun_rx_mb").zip(mib("tun_tx_mb")))
+}
+
+/// Read actual worker counts and traffic from the native ToTS status record.
+pub fn parse_tots_status(raw: &str) -> Option<TotsMetrics> {
+    if !raw.to_ascii_lowercase().contains("tots status") {
         return None;
     }
-    let tx_mb = tracing_field(line, "tun_tx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
-    let rx_mb = tracing_field(line, "tun_rx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
-    let workers = tracing_field(line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
-    let parse_worker = |key: &str| {
-        tracing_field(line, key)
-            .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
-            .unwrap_or(0)
+    let line = strip_tots_ansi(raw);
+    let (workers, workers_target) = tots_worker_counts(&line)?;
+    let providers = ["vk", "jazz", "ya_docs", "mail_docs", "cups", "max", "telemost"];
+    let counts = |suffix: &str, expected: u64| {
+        let counts: std::collections::BTreeMap<_, _> = providers.into_iter()
+            .filter_map(|key| {
+                let count = tracing_field(&line, &format!("workers_{key}{suffix}"))?.parse::<u64>().ok()?;
+                Some((key, count))
+            }).collect();
+        let valid = !counts.is_empty()
+            && counts.values().all(|&count| count <= expected)
+            && counts.values().sum::<u64>() == expected;
+        (counts, valid)
     };
-    let workers_target = tracing_field(line, "workers_target")
-        .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
-        .unwrap_or(workers);
+    let (active, worker_providers_available) = counts("", workers);
+    let (targets, targets_available) = counts("_target", workers_target);
+    let count = |name| active.get(name).copied().unwrap_or_default();
     Some(TotsMetrics {
-        rx_bytes: mb_to_bytes(rx_mb),
-        tx_bytes: mb_to_bytes(tx_mb),
+        traffic: tots_traffic(&line),
         workers,
         workers_target,
-        workers_vk: parse_worker("workers_vk"),
-        workers_jazz: parse_worker("workers_jazz"),
-        workers_ya_docs: parse_worker("workers_ya_docs"),
-        workers_mail_docs: parse_worker("workers_mail_docs"),
-        workers_cups: parse_worker("workers_cups"),
+        workers_vk: count("vk"),
+        workers_jazz: count("jazz"),
+        workers_ya_docs: count("ya_docs"),
+        workers_mail_docs: count("mail_docs"),
+        workers_cups: count("cups"),
+        workers_max: count("max"),
+        workers_telemost: count("telemost"),
+        worker_providers_available,
+        worker_targets: if targets_available { targets } else { Default::default() },
+        tunnel_rtt_ms: tracing_field(&line, "rtt_p50_ms").and_then(|value| value.parse().ok())
+            .filter(|value| workers > 0 && (1..=60_000).contains(value)).unwrap_or_default(),
     })
 }
 
-/// Worker counts are available before the TUN status task starts. Read them
-/// from the pool-ready / TUN-connected line so the UI can show the pool as soon
-/// as the actual tunnel comes up.
+/// Worker counts are available on the initial TUN and pool-ready messages.
 pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
     let lower = line.to_ascii_lowercase();
     if !lower.contains("tots worker pool ready")
@@ -1084,11 +1109,7 @@ pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
     {
         return None;
     }
-    let workers = tracing_field(line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
-    let target = tracing_field(line, "workers_target")
-        .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
-        .unwrap_or(workers);
-    Some((workers, target))
+    tots_worker_counts(&strip_tots_ansi(line))
 }
 
 /// The pool-ready log is not enough: TUN and default routes are established
@@ -1214,8 +1235,7 @@ mod tots_log_tests {
     fn parses_tots_status_counters_and_workers() {
         let line = "2026-11-20T10:00:00Z INFO tots_client::workers: ToTS status tun_tx_mb=1.5 tun_rx_mb=2.25 workers=7 workers_target=10 workers_vk=3 workers_jazz=2 workers_ya_docs=1 workers_mail_docs=1 workers_cups=0 rtt_min_ms=12.0";
         let stats = parse_tots_status(line).expect("ToTS status line should parse");
-        assert_eq!(stats.tx_bytes, 1_572_864);
-        assert_eq!(stats.rx_bytes, 2_359_296);
+        assert_eq!(stats.traffic, Some((2_359_296, 1_572_864)));
         assert_eq!(stats.workers, 7);
         assert_eq!(stats.workers_target, 10);
         assert_eq!(stats.workers_vk, 3);
@@ -1223,6 +1243,44 @@ mod tots_log_tests {
         assert_eq!(stats.workers_ya_docs, 1);
         assert_eq!(stats.workers_mail_docs, 1);
         assert_eq!(stats.workers_cups, 0);
+    }
+
+    #[test]
+    fn tots_counts_new_providers_and_prefers_exact_traffic() {
+        let stats = parse_tots_status(concat!(
+            "ToTS status \x1b[3mworkers\x1b[0m=3 workers_target=4 ",
+            "workers_vk=1 workers_max=1 workers_telemost=1 ",
+            "workers_vk_target=1 workers_max_target=1 workers_telemost_target=2 ",
+            "tun_rx_bytes=134514 tun_tx_bytes=1187 tun_rx_mb=0 tun_tx_mb=0",
+        )).unwrap();
+        assert_eq!(stats.traffic, Some((134_514, 1_187)));
+        assert!(stats.worker_providers_available);
+        assert_eq!(stats.workers_telemost, 1);
+        assert_eq!(stats.worker_targets["telemost"], 2);
+    }
+
+    #[test]
+    fn tots_rate_only_changes_with_native_samples() {
+        let runtime = VpnRuntime::new();
+        let status = |rx, tx| TotsMetrics {
+            traffic: Some((rx, tx)),
+            workers: 1,
+            workers_target: 1,
+            ..TotsMetrics::default()
+        };
+        runtime.update_tots_metrics(status(20, 50));
+        assert!(!runtime.stats().traffic_rates_available);
+        runtime.tots_sample.lock().as_mut().unwrap().measured_at -= Duration::from_secs(5);
+        runtime.update_tots_metrics(status(1020, 550));
+        assert!(runtime.stats().rx_rate >= 190);
+        assert_eq!(runtime.stats().rx_bytes, 1020);
+        assert!(runtime.stats().workers_available);
+        runtime.tots_sample.lock().as_mut().unwrap().measured_at -= Duration::from_secs(5);
+        runtime.update_tots_metrics(status(1020, 550));
+        assert!(runtime.stats().traffic_rates_available);
+        assert_eq!(runtime.stats().rx_rate, 0);
+        runtime.reset_stats();
+        assert!(!runtime.stats().workers_available);
     }
 
     #[test]
