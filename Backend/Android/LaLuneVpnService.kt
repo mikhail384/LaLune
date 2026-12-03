@@ -104,6 +104,7 @@ class LaLuneVpnService : VpnService() {
             private set
         private data class WorkerSample(val session: String, val at: Long, val value: TotsWorkers)
         @Volatile private var workerSample: WorkerSample? = null
+        @Volatile private var lastTotsWorkerFailure: String? = null
         @Volatile internal var totsWorkersRequested = 0
             private set
         internal const val TOTS_STATUS_MAX_AGE_MS = 15_000L
@@ -230,6 +231,7 @@ class LaLuneVpnService : VpnService() {
         snapshotConfigId = configId
         usesNativeTun = false
         workerSample = null
+        lastTotsWorkerFailure = null
         totsWorkersRequested = 0
         tunTxBytes.set(0)
         tunRxBytes.set(0)
@@ -376,6 +378,27 @@ class LaLuneVpnService : VpnService() {
             notifyStatus(this, connected, state, message)
             updateNotification()
         }
+    }
+
+    private fun describeTotsWorkerFailure(line: String): String {
+        val providerName = when {
+            line.contains("jazz", ignoreCase = true) -> "Jazz"
+            line.contains("telemost", ignoreCase = true) -> "Телемост"
+            line.contains("vk", ignoreCase = true) -> "VK"
+            line.contains("cups", ignoreCase = true) -> "Cups"
+            line.contains("max", ignoreCase = true) -> "MAX"
+            line.contains("ya_docs", ignoreCase = true) -> "Яндекс.Документы"
+            line.contains("mail_docs", ignoreCase = true) -> "Почта"
+            else -> "ToTS"
+        }
+        val reason = when {
+            line.contains("session join failed", ignoreCase = true) -> "не удалось войти в сессию"
+            line.contains("flood control", ignoreCase = true) -> "ограничение частоты запросов"
+            line.contains("probe timeout", ignoreCase = true) -> "сервер не ответил на проверку"
+            line.contains("signalling", ignoreCase = true) -> "сервер сигнализации не ответил"
+            else -> "провайдер не установил соединение"
+        }
+        return "$providerName: $reason"
     }
 
     private fun readRoutingSettings(): JSONObject {
@@ -583,15 +606,22 @@ class LaLuneVpnService : VpnService() {
                             if (line.contains("ToTS status")) {
                                 TotsWorkers.parse(line)?.let { sample ->
                                     if (sample.active > 0) {
+                                        lastTotsWorkerFailure = null
                                         publishState("connected", true, "Подключено")
                                     } else {
+                                        val failure = lastTotsWorkerFailure
+                                            ?.let { ". $it" }
+                                            .orEmpty()
                                         publishState(
                                             "connecting",
                                             false,
-                                            "Нет активных путей ToTS: 0/${sample.target}, проверка продолжается",
+                                            "Нет активных путей ToTS: 0/${sample.target}$failure",
                                         )
                                     }
                                 }
+                            }
+                            if (line.contains("worker connection failed")) {
+                                lastTotsWorkerFailure = describeTotsWorkerFailure(line)
                             }
                         }
                         when {

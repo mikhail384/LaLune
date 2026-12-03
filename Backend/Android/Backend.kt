@@ -1555,6 +1555,10 @@ class Backend(private val context: Context) {
             ProviderSetting("telemost", "totsTelemostEnabled", "totsTelemostPercent", 0),
         )
         fun overrideProvider(name: String, key: String) {
+            // Provider data saved from another ToTS profile must not leak into
+            // this one. In particular, a Telemost-only profile must not gain
+            // stale Cups/Jazz credentials from app settings.
+            if (!providerData.has(name)) return
             val text = settings.optString(key, "").trim()
             if (text.isNotEmpty()) {
                 val value = try { JSONObject(text) } catch (_: Exception) {
@@ -1588,7 +1592,7 @@ class Backend(private val context: Context) {
         val requestedWorkers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
 
         val vkAuthMode = settings.optString("totsVkAuthMode", "manual")
-        if (settings.optBoolean("totsVkEnabled", true) && vkAuthMode != "autoVk") {
+        if (providerData.has("vk") && settings.optBoolean("totsVkEnabled", true) && vkAuthMode != "autoVk") {
             var links = settings.optString("totsVkCallLinks", "")
                 .split(Regex("[\\s,+;]+"))
                 .map { it.trim() }.filter { it.isNotEmpty() }
