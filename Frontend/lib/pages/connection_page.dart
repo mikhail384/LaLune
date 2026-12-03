@@ -487,6 +487,23 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                           ),
                         ),
                       ],
+                      if (vpn.state == 'connecting' &&
+                          vpn.message.isNotEmpty &&
+                          vpn.message != 'Подключение') ...[
+                        const SizedBox(height: 5),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 320),
+                          child: Text(
+                            vpn.message,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.white.withOpacity(0.65),
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

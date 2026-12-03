@@ -245,7 +245,10 @@ class LaLuneVpnService : VpnService() {
                 val established = establishTun()
                 establishing = false
                 if (established && isRunning) {
-                    publishState("connected", true, "Подключено")
+                    // The TUN can be ready while every ToTS worker is still
+                    // failing its transport probe. Do not report a working
+                    // VPN until the core confirms at least one healthy worker.
+                    publishState("connecting", false, "Туннель запущен, ожидание рабочего пути ToTS")
                     Log.i(TAG, "ToTS TUN established and core received its descriptor over SCM_RIGHTS")
                 } else if (isRunning) {
                     publishState("error", false, "Не удалось запустить ToTS")
@@ -571,9 +574,22 @@ class LaLuneVpnService : VpnService() {
                             if (line.contains("[CORE] process exited")) {
                                 workerSample = null
                                 scope.launch(Dispatchers.Main) {
-                                    if (generation == tunnelGeneration && snapshotConnected) {
+                                    if (generation == tunnelGeneration && session == snapshotSessionId) {
                                         publishState("error", false, "Ядро ToTS завершило работу")
                                         stopFlow()
+                                    }
+                                }
+                            }
+                            if (line.contains("ToTS status")) {
+                                TotsWorkers.parse(line)?.let { sample ->
+                                    if (sample.active > 0) {
+                                        publishState("connected", true, "Подключено")
+                                    } else {
+                                        publishState(
+                                            "connecting",
+                                            false,
+                                            "Нет активных путей ToTS: 0/${sample.target}, проверка продолжается",
+                                        )
                                     }
                                 }
                             }
