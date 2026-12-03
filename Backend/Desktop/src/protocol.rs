@@ -304,8 +304,22 @@ fn validate_jazz_worker_capacity(data: &Value, requested_workers: usize) -> Resu
 }
 
 fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<String>> {
-    // Always decode the URI and pass explicit flags. Intentionally never use --config.
+    Ok(build_tots_launch(parse_tots_uri(&config.raw_link)?, settings)?.0)
+}
+
+pub fn tots_auto_vk_workers(config: &ConfigItem, settings: &Settings) -> Result<Option<i32>> {
+    if !settings.tots_vk_enabled || settings.tots_vk_auth_mode != "autoVk" {
+        return Ok(None);
+    }
     let parsed = parse_tots_uri(&config.raw_link)?;
+    if parsed.provider_data.get("vk").is_none() {
+        return Ok(None);
+    }
+    Ok(Some(build_tots_launch(parsed, settings)?.1))
+}
+
+fn build_tots_launch(parsed: TotsUriConfig, settings: &Settings) -> Result<(Vec<String>, i32)> {
+    // Always decode the URI and pass explicit flags. Intentionally never use --config.
     let mut provider_data = parsed.provider_data.as_object().cloned().unwrap_or_default();
 
     let enabled = [
@@ -373,6 +387,11 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         ("max", settings.tots_max_enabled, settings.tots_max_percent, has("max")),
         ("telemost", settings.tots_telemost_enabled, settings.tots_telemost_percent, has("telemost")),
     ]);
+    let vk_share = percentages.as_ref().and_then(|pct| pct.get("vk"))
+        .and_then(Value::as_i64).unwrap_or_default() as i32;
+    let worker_count = settings.tots_workers.clamp(1, 256);
+    // A configured VK provider can still carry fallback workers at zero share.
+    let vk_workers = ((worker_count * vk_share + 99) / 100).max(1);
 
     let mut args = vec![
         "--peer".into(), parsed.peer,
@@ -382,7 +401,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
         "--device-id".into(), parsed.device_id,
         "--provider".into(), provider,
         "--provider-data".into(), Value::Object(provider_data).to_string(),
-        "--n".into(), settings.tots_workers.clamp(1, 256).to_string(),
+        "--n".into(), worker_count.to_string(),
         "--mtu".into(), settings.tots_mtu.clamp(576, 1400).to_string(),
     ];
     if let Some(pct) = percentages {
@@ -393,7 +412,7 @@ fn build_tots_args(config: &ConfigItem, settings: &Settings) -> Result<Vec<Strin
     args.push("--tun-name".into());
     args.push("tots0".into());
     args.push("--tun-default-route".into());
-    Ok(args)
+    Ok((args, vk_workers))
 }
 
 fn build_csqtt_args(
@@ -546,6 +565,29 @@ mod jazz_pool_validation_tests {
 #[cfg(test)]
 mod tots_profile_tests {
     use super::*;
+
+    #[test]
+    fn auto_vk_uses_only_the_profile_vk_share() {
+        let mut config = ConfigItem::default();
+        let settings = Settings {
+            tots_workers: 20,
+            tots_vk_auth_mode: "autoVk".into(),
+            tots_vk_percent: 30,
+            tots_telemost_percent: 70,
+            ..Settings::default()
+        };
+        let mut payload = serde_json::json!({
+            "version": 1, "peer": "192.0.2.1", "webrtc_port": 7800, "turn_port": 7801,
+            "password": "test-password", "device_id": "0f0e0d0c-0b0a-4908-8706-050403020100",
+            "provider": "telemost", "provider_data": {"telemost": {}}
+        });
+        let link = |profile: &Value| format!("tots://{}", URL_SAFE_NO_PAD.encode(profile.to_string()));
+        config.raw_link = link(&payload);
+        assert_eq!(tots_auto_vk_workers(&config, &settings).unwrap(), None);
+        payload["provider_data"]["vk"] = serde_json::json!({});
+        config.raw_link = link(&payload);
+        assert_eq!(tots_auto_vk_workers(&config, &settings).unwrap(), Some(6));
+    }
 
     #[test]
     fn loads_flat_and_keyed_telemost_profiles() {

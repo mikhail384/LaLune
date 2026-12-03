@@ -23,11 +23,9 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
-import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -44,6 +42,7 @@ import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
 
@@ -492,8 +491,8 @@ class Backend(private val context: Context) {
                     "totalMemMb" to 0
                 )
 
-                path == "/vpn/connect" && method == "POST" -> vpnConnect(body)
-                path == "/vpn/disconnect" && method == "POST" -> vpnDisconnect()
+                path == "/vpn/connect" && method == "POST" -> synchronized(vpnRequestLock) { vpnConnect(body) }
+                path == "/vpn/disconnect" && method == "POST" -> synchronized(vpnRequestLock) { vpnDisconnect() }
                 path == "/vpn/status" && method == "GET" -> 200 to vpnTraffic().apply {
                     put("state", vpnState)
                     put("connected", vpnConnected)
@@ -501,7 +500,7 @@ class Backend(private val context: Context) {
                     put("message", vpnMessage)
                     put("since", "")
                 }.toString()
-                path == "/vpn/reconnect" && method == "POST" -> {
+                path == "/vpn/reconnect" && method == "POST" -> synchronized(vpnRequestLock) {
                     val stopped = vpnDisconnect()
                     if (stopped.first == 200) vpnConnect("{}") else stopped
                 }
@@ -1055,7 +1054,9 @@ class Backend(private val context: Context) {
         listOf("totsVkPercent", "totsJazzPercent", "totsYaDocsPercent", "totsMailDocsPercent", "totsCupsPercent", "totsMaxPercent", "totsTelemostPercent").forEach { key ->
             s.put(key, s.optInt(key, if (key == "totsVkPercent") 100 else 0).coerceIn(0, 100))
         }
-        if (s.optString("totsVkAuthMode", "manual") != "autoApi") s.put("totsVkAuthMode", "manual")
+        if (s.optString("totsVkAuthMode", "manual") !in setOf("manual", "autoApi", "autoVk")) {
+            s.put("totsVkAuthMode", "manual")
+        }
         val authMode = s.optString("authMode", "manual")
         if (authMode !in setOf("manual", "autoApi", "autoVk", "externalHashes")) {
             s.put("authMode", "manual")
@@ -1410,13 +1411,18 @@ class Backend(private val context: Context) {
         }
 
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
+            if (pendingVpnStart.get() != null || LaLuneVpnService.snapshotSessionId.isNotEmpty() ||
+                vpnState == "connecting" || vpnState == "checking") {
+                return 409 to jsonErr("Сначала завершите текущее подключение")
+            }
             val raw = sel.optString("rawLink", "")
             if (raw.isBlank()) return 400 to jsonErr("no ToTS config link")
-            val runtime = try { buildTotsRuntime(raw, settings) }
+            val (runtime, calls) = try { buildTotsRuntime(raw, settings) }
+            catch (e: TotsVkException) { return e.status to jsonErr(e.message.orEmpty()) }
             catch (e: Exception) { return 400 to jsonErr(e.message ?: "invalid ToTS config") }
             addLog("[VPN] ToTS runtime prepared; requesting Android VPN service")
 
-            markVpnConnecting(selectedId, runtime.toString())
+            markVpnConnecting(selectedId, runtime.toString(), calls)
             mainHandler.post {
                 val act = activity
                 if (act == null) { startVpnService(); return@post }
@@ -1515,7 +1521,7 @@ class Backend(private val context: Context) {
         }
     }
 
-    private fun buildTotsRuntime(rawLink: String, settings: JSONObject): JSONObject {
+    private fun buildTotsRuntime(rawLink: String, settings: JSONObject): Pair<JSONObject, TotsVkCalls?> {
         // Keep the native Android core responsible for decoding/validating the
         // effective tots:// config. This tracks upstream ToTS more closely than
         // expanding the URI into a long set of legacy CLI flags ourselves.
@@ -1581,7 +1587,8 @@ class Backend(private val context: Context) {
 
         val requestedWorkers = settings.optInt("totsWorkers", 1).coerceIn(1, 256)
 
-        if (settings.optBoolean("totsVkEnabled", true)) {
+        val vkAuthMode = settings.optString("totsVkAuthMode", "manual")
+        if (settings.optBoolean("totsVkEnabled", true) && vkAuthMode != "autoVk") {
             var links = settings.optString("totsVkCallLinks", "")
                 .split(Regex("[\\s,+;]+"))
                 .map { it.trim() }.filter { it.isNotEmpty() }
@@ -1589,7 +1596,7 @@ class Backend(private val context: Context) {
                     if (value.startsWith("https://") || value.startsWith("http://")) value
                     else "https://vk.ru/call/join/$value"
                 }
-            if (settings.optString("totsVkAuthMode", "manual") == "autoApi") {
+            if (vkAuthMode == "autoApi") {
                 val token = readVkToken() ?: throw IllegalArgumentException("Auto API requires VK token")
                 val count = callCountForWorkers(
                     requestedWorkers,
@@ -1672,6 +1679,12 @@ class Backend(private val context: Context) {
 
         val mtu = settings.optInt("totsMtu", cfg.optInt("mtu", 1200)).coerceIn(576, 1400)
         val virtualIp = totsVirtualIpFromConfig(cfg) ?: totsVirtualIp(deviceId)
+        val ownedCalls = if (vkAuthMode == "autoVk" && providerData.optJSONObject("vk") != null) {
+            val vkWorkers = ((requestedWorkers * (weights["vk"] ?: 0) + 99) / 100).coerceAtLeast(1)
+            val calls = prepareTotsVkCalls(vkWorkers, settings)
+            providerData.getJSONObject("vk").put("vk_call_links", JSONArray(calls.links))
+            calls
+        } else null
         cfg.put("provider", primary)
         cfg.put("provider_data", providerData)
         cfg.put("mtu", mtu)
@@ -1688,7 +1701,7 @@ class Backend(private val context: Context) {
             if (settings.optBoolean("totsRelayOnly", false)) put("--relay-only")
         }
 
-        return JSONObject().apply {
+        val runtime = JSONObject().apply {
             put("protocol", PROTO_TOTS)
             // Current ToTS Android requires VpnService to configure the same
             // virtual IPv4 address carried by the server-issued tots:// config.
@@ -1699,6 +1712,7 @@ class Backend(private val context: Context) {
             put("workersRequested", requestedWorkers)
             put("args", args)
         }
+        return runtime to ownedCalls
     }
 
     private fun totsVirtualIpFromConfig(cfg: JSONObject): String? {
@@ -1816,11 +1830,12 @@ class Backend(private val context: Context) {
         }
     }
 
-    private data class VpnStart(val configId: Long, val totsRuntime: String?)
-    @Volatile private var pendingVpnStart: VpnStart? = null
+    private data class VpnStart(val configId: Long, val totsRuntime: String?, val calls: TotsVkCalls?)
+    private val vpnRequestLock = Any()
+    private val pendingVpnStart = AtomicReference<VpnStart?>()
 
-    private fun markVpnConnecting(configId: Long, totsRuntime: String? = null) {
-        pendingVpnStart = VpnStart(configId, totsRuntime)
+    private fun markVpnConnecting(configId: Long, totsRuntime: String? = null, calls: TotsVkCalls? = null) {
+        pendingVpnStart.getAndSet(VpnStart(configId, totsRuntime, calls))?.calls?.finishLater()
         vpnConnected = false
         vpnState = "connecting"
         vpnMessage = "Подключение"
@@ -1836,7 +1851,7 @@ class Backend(private val context: Context) {
     }
 
     fun onVpnPermissionDenied() {
-        pendingVpnStart = null
+        pendingVpnStart.getAndSet(null)?.calls?.finishLater()
         addLog("[VPN] permission denied")
         vpnConnected = false
         vpnState = "error"
@@ -1848,13 +1863,14 @@ class Backend(private val context: Context) {
     }
 
     private fun startVpnService() {
-        val request = pendingVpnStart ?: return
+        val request = pendingVpnStart.getAndSet(null) ?: return
         val i = Intent(context, LaLuneVpnService::class.java).apply {
             action = "START"
             putExtra(LaLuneVpnService.EXTRA_CONFIG_ID, request.configId)
             request.totsRuntime?.let { putExtra(LaLuneVpnService.EXTRA_TOTS_RUNTIME, it) }
         }
         addLog("[VPN] starting LaLuneVpnService")
+        LaLuneVpnService.pendingVkCallCleanup.getAndSet(request.calls?.let { it::finishLater })?.invoke()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(i)
@@ -1862,6 +1878,7 @@ class Backend(private val context: Context) {
                 context.startService(i)
             }
         } catch (e: Exception) {
+            LaLuneVpnService.pendingVkCallCleanup.getAndSet(null)?.invoke()
             addLog("[VPN] failed to start service: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
             vpnConnected = false
             vpnState = "error"
@@ -1874,7 +1891,7 @@ class Backend(private val context: Context) {
     }
 
     private fun vpnDisconnect(): Pair<Int, String> {
-        pendingVpnStart = null
+        pendingVpnStart.getAndSet(null)?.calls?.finishLater()
         if (LaLuneVpnService.snapshotSessionId.isNotEmpty() || vpnConnected || vpnState == "connecting") {
             val stopped = CountDownLatch(1)
             val receiver = object : ResultReceiver(mainHandler) {
@@ -1891,6 +1908,7 @@ class Backend(private val context: Context) {
                 return 503 to jsonErr("Android VPN is still stopping")
             }
         }
+        LaLuneVpnService.pendingVkCallCleanup.getAndSet(null)?.invoke()
         coreManager?.stopCore()
         stopSocks5()
         vpnConnected = false
@@ -1992,20 +2010,78 @@ class Backend(private val context: Context) {
         return count.coerceIn(1, 6)
     }
 
-    private fun startVkCall(token: String): Triple<String, String, Int> {
-        return try {
-            val conn = URL(VK_API_BASE + "calls.start").openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"; conn.doOutput = true
-            conn.connectTimeout = 8000; conn.readTimeout = 8000
+    private class TotsVkException(val status: Int, message: String) : IllegalArgumentException(message)
+
+    private inner class TotsVkCalls(
+        private val token: String,
+        private val ids: List<String>,
+        val links: List<String>,
+    ) {
+        fun finishLater() {
+            if (ids.isEmpty()) return
+            thread(name = "lalune-vk-finish", isDaemon = true) {
+                val finished = ids.count { id ->
+                    try {
+                        !requestVkCall("calls.forceFinish", token, mapOf("call_id" to id), 3_000).has("error")
+                    } catch (_: Exception) { false }
+                }
+                addLog("[АвтоВК] Завершено звонков: $finished/${ids.size}")
+            }
+        }
+    }
+
+    private fun prepareTotsVkCalls(workers: Int, settings: JSONObject): TotsVkCalls {
+        val token = readVkToken() ?: throw TotsVkException(401, "Войдите в VK в настройках ToTS")
+        val count = callCountForWorkers(workers, settings.optInt("autoApiWorkers", DEFAULT_AUTO_API_WORKERS))
+        val ids = mutableListOf<String>()
+        val links = mutableListOf<String>()
+        try {
+            repeat(count) { index ->
+                if (index > 0) Thread.sleep(if (count <= 4) 80L else 202L)
+                val (id, link, code) = startVkCall(token, requireVkLink = true)
+                if (id.isNotBlank()) ids += id
+                when {
+                    id.isNotBlank() && link.isNotBlank() -> links += link
+                    code in setOf(4, 5, 27, 28) -> throw TotsVkException(
+                        401, "Сессия VK истекла. Войдите снова в настройках ToTS",
+                    )
+                    code == 14 || code == 17 -> throw TotsVkException(
+                        401, "VK запросил подтверждение. Откройте вход в VK в настройках ToTS",
+                    )
+                    else -> throw TotsVkException(502, "VK не создал звонок. Повторите подключение позже")
+                }
+            }
+        } catch (e: Exception) {
+            TotsVkCalls(token, ids, emptyList()).finishLater()
+            throw e
+        }
+        addLog("[АвтоВК] Подготовлено звонков: ${links.size}")
+        return TotsVkCalls(token, ids, links)
+    }
+
+    private fun requestVkCall(method: String, token: String, params: Map<String, String>, timeout: Int): JSONObject {
+        val conn = URL(VK_API_BASE + method).openConnection() as HttpURLConnection
+        try {
+            conn.instanceFollowRedirects = false
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = timeout
+            conn.readTimeout = timeout
             conn.setRequestProperty("Authorization", "Bearer $token")
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            conn.setRequestProperty("User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-            conn.outputStream.use { it.write("v=$VK_API_VERSION".toByteArray()) }
+            val body = (params + ("v" to VK_API_VERSION)).entries.joinToString("&") { (key, value) ->
+                "${URLEncoder.encode(key, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
+            }
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
+    }
 
-            val resp = BufferedReader(InputStreamReader(conn.inputStream)).readText()
-            val j = JSONObject(resp)
+    private fun startVkCall(token: String, requireVkLink: Boolean = false): Triple<String, String, Int> {
+        return try {
+            val j = requestVkCall("calls.start", token, emptyMap(), if (requireVkLink) 2_000 else 8_000)
             if (j.has("error")) {
                 val err = j.getJSONObject("error")
                 Triple("", "", err.optInt("error_code", 0))
@@ -2014,7 +2090,14 @@ class Backend(private val context: Context) {
                 val callId = r.optString("call_id", "")
                 val okLink = r.optString("ok_join_link", "")
                 val joinLink = r.optString("join_link", "")
-                val hash = if (okLink.isNotEmpty()) okLink else joinLink.substringAfterLast('/')
+                val hash = if (requireVkLink) {
+                    val uri = android.net.Uri.parse(joinLink)
+                    joinLink.takeIf {
+                        uri.scheme == "https" && uri.host in listOf("vk.ru", "vk.com") &&
+                            uri.port in listOf(-1, 443) && uri.userInfo == null &&
+                            uri.pathSegments.size == 3 && uri.pathSegments.take(2) == listOf("call", "join")
+                    }.orEmpty()
+                } else if (okLink.isNotEmpty()) okLink else joinLink.substringAfterLast('/')
                 Triple(callId, hash, 0)
             }
         } catch (_: Exception) { Triple("", "", -1) }

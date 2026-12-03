@@ -808,23 +808,42 @@ async fn vpn_connect(
         }
     }
 
+    let auto_vk_workers = if kind == ProtocolKind::Tots && settings.tots_vk_auth_mode == "autoVk" {
+        // Generated links are session-scoped, including when this profile uses other providers.
+        settings.tots_vk_call_links.clear();
+        match crate::protocol::tots_auto_vk_workers(&config, &settings) {
+            Ok(workers) => workers,
+            Err(error) => return err(400, error.to_string()),
+        }
+    } else { None };
+    let tots_auto_vk = auto_vk_workers.is_some();
     let tots_auto_api = kind == ProtocolKind::Tots
         && settings.tots_vk_enabled
         && settings.tots_vk_auth_mode == "autoApi";
     if (matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr)
-        && settings.auth_mode == "autoApi") || tots_auto_api
+        && settings.auth_mode == "autoApi") || tots_auto_api || tots_auto_vk
     {
         let token = match vk::read_token(&state.app_dir) {
             Some(token) => token,
+            None if tots_auto_vk => return err(401, "Войдите в VK в настройках ToTS"),
             None => return err(400, "Auto API requires VK token"),
         };
-        let call_workers = if kind == ProtocolKind::Tots { settings.tots_workers } else { settings.workers };
+        let call_workers = auto_vk_workers.unwrap_or(if kind == ProtocolKind::Tots {
+            settings.tots_workers
+        } else {
+            settings.workers
+        });
         let count = vk::call_count_for_workers(call_workers, settings.auto_api_workers);
-        let client = vk::VkApiClient::new(token);
+        let client = if tots_auto_vk {
+            vk::VkApiClient::with_timeout(token, Duration::from_secs(3))
+        } else {
+            vk::VkApiClient::new(token)
+        };
         let mut hashes: Vec<String> = Vec::new();
+        let vk_mode_name = if tots_auto_vk { "АвтоВК" } else { "АвтоAPI" };
 
         state.log(format!(
-            "[VK] Auto API: requesting {} call(s) before core start",
+            "[VK] {vk_mode_name}: requesting {} call(s) before core start",
             count
         ));
         for slot in 0..count {
@@ -834,13 +853,28 @@ async fn vpn_connect(
             }
             state.log(format!("[VK] calls.start {}/{}", slot + 1, count));
             let result = client.start_call().await;
-            if result.is_success() {
+            if tots_auto_vk && result.is_success() && !result.vk_join_link.is_empty() {
+                hashes.push(result.vk_join_link);
+                auto_api_call_ids.push(result.call_id);
+            } else if !tots_auto_vk && result.is_success() {
                 hashes.push(result.hash);
                 auto_api_call_ids.push(result.call_id);
-            } else if result.token_invalid() {
-                let ids = std::mem::take(&mut auto_api_call_ids);
-                stop_vk_calls(&state, ids).await;
+            } else if result.token_invalid() || (tots_auto_vk && matches!(result.error_code, 14 | 17)) {
+                if tots_auto_vk {
+                    futures::future::join_all(auto_api_call_ids.iter().map(|id| client.force_finish(id))).await;
+                    let message = if result.token_invalid() {
+                        "Сессия VK истекла. Войдите снова в настройках ToTS"
+                    } else {
+                        "VK запросил подтверждение. Откройте вход в VK в настройках ToTS"
+                    };
+                    return err(401, message);
+                }
+                stop_vk_calls(&state, auto_api_call_ids).await;
                 return err(401, "VK token invalid");
+            } else if tots_auto_vk {
+                if !result.call_id.is_empty() { auto_api_call_ids.push(result.call_id); }
+                futures::future::join_all(auto_api_call_ids.iter().map(|id| client.force_finish(id))).await;
+                return err(502, "VK не создал звонок. Повторите подключение позже");
             } else {
                 state.log(format!(
                     "[VK] calls.start failed for slot {}: {}",
@@ -859,12 +893,9 @@ async fn vpn_connect(
         }
 
         if kind == ProtocolKind::Tots {
-            settings.tots_vk_call_links = hashes.iter()
-                .map(|hash| format!("https://vk.ru/call/join/{}", hash))
-                .collect::<Vec<_>>()
-                .join("\n");
+            settings.tots_vk_call_links = hashes.join("\n");
             state.log(format!(
-                "[VK] Auto API: received {} call(s); passing join links to ToTS provider_data",
+                "[VK] {vk_mode_name}: received {} call(s); passing join links to ToTS provider_data",
                 hashes.len()
             ));
         } else {

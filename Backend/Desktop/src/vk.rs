@@ -195,6 +195,7 @@ pub struct VkApiClient {
 pub struct VkCallStartResult {
     pub call_id: String,
     pub hash: String,
+    pub vk_join_link: String,
     pub error_code: i32,
     pub error_message: String,
     pub failed: bool,
@@ -211,8 +212,12 @@ impl VkCallStartResult {
 
 impl VkApiClient {
     pub fn new(token: String) -> Self {
+        Self::with_timeout(token, Duration::from_secs(8))
+    }
+
+    pub fn with_timeout(token: String, timeout: Duration) -> Self {
         let http = Client::builder()
-            .timeout(Duration::from_secs(8))
+            .timeout(timeout)
             .build()
             .expect("http client");
         Self { http, token }
@@ -309,8 +314,11 @@ impl VkApiClient {
             }
         }
 
+        let vk_join_link = validate_vk_join_link(&join_link).unwrap_or_default();
+
         if call_id.is_empty() || hash.is_empty() {
             return VkCallStartResult {
+                call_id,
                 failed: true,
                 error_message: "empty call_id/hash".into(),
                 ..Default::default()
@@ -319,6 +327,7 @@ impl VkApiClient {
         VkCallStartResult {
             call_id,
             hash,
+            vk_join_link,
             ..Default::default()
         }
     }
@@ -327,6 +336,37 @@ impl VkApiClient {
         match self.call("calls.forceFinish", &[("call_id", call_id)]).await {
             Ok(j) => j.get("error").is_none(),
             Err(_) => false,
+        }
+    }
+}
+
+fn validate_vk_join_link(value: &str) -> Option<String> {
+    let url = reqwest::Url::parse(value).ok()?;
+    let id = url.path().strip_prefix("/call/join/")?;
+    (url.scheme() == "https" && matches!(url.host_str(), Some("vk.ru" | "vk.com"))
+        && url.port_or_known_default() == Some(443) && url.username().is_empty()
+        && url.password().is_none() && !id.is_empty() && !id.contains('/'))
+        .then(|| url.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_vk_join_link;
+
+    #[test]
+    fn accepts_vk_join_links_only() {
+        for url in ["https://vk.ru/call/join/abc", "https://vk.com/call/join/abc"] {
+            assert_eq!(validate_vk_join_link(url).as_deref(), Some(url));
+        }
+        for url in [
+            "http://vk.ru/call/join/abc",
+            "https://vk.ru.example/call/join/abc",
+            "https://someone@vk.ru/call/join/abc",
+            "https://vk.ru:1234/call/join/abc",
+            "https://vk.ru/call/join/",
+            "https://ok.ru/call/join/abc",
+        ] {
+            assert!(validate_vk_join_link(url).is_none(), "{url}");
         }
     }
 }

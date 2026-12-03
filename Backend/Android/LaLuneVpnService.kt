@@ -80,6 +80,7 @@ class LaLuneVpnService : VpnService() {
         const val ACTION_LOG = "com.lalune.lalune.VPN_LOG"
         const val EXTRA_CONFIG_ID = "configId"
         const val EXTRA_TOTS_RUNTIME = "totsRuntime"
+        internal val pendingVkCallCleanup = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>()
         const val EXTRA_STOP_RECEIVER = "stopReceiver"
         const val EXTRA_CONNECTED = "connected"
         const val EXTRA_STATE = "state"
@@ -172,6 +173,7 @@ class LaLuneVpnService : VpnService() {
     private var udpSocket: DatagramSocket? = null
     private var totsTunFd: ParcelFileDescriptor? = null
     private var totsRuntime: JSONObject? = null
+    private val finishVkCalls = java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>()
     @Volatile private var isRunning = false
     @Volatile private var tunEstablished = false
     @Volatile private var establishing = false
@@ -204,6 +206,7 @@ class LaLuneVpnService : VpnService() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
+                finishVkCalls.set(pendingVkCallCleanup.getAndSet(null))
                 notifyLog(this, "[VPN] START received; configId=$configId")
                 isRunning = true
                 publishState("connecting", false, "Подключение")
@@ -565,7 +568,15 @@ class LaLuneVpnService : VpnService() {
                                 workerSample = WorkerSample(session, SystemClock.elapsedRealtime(), it)
                                 updateNotification()
                             }
-                            if (line.contains("[CORE] process exited")) workerSample = null
+                            if (line.contains("[CORE] process exited")) {
+                                workerSample = null
+                                scope.launch(Dispatchers.Main) {
+                                    if (generation == tunnelGeneration && snapshotConnected) {
+                                        publishState("error", false, "Ядро ToTS завершило работу")
+                                        stopFlow()
+                                    }
+                                }
+                            }
                         }
                         when {
                             line.contains("ToTS Android TUN connected") -> coreTunReady.complete(true)
@@ -750,6 +761,7 @@ class LaLuneVpnService : VpnService() {
 
         if (totsRuntime != null) coreManager.stopCore()
         totsRuntime = null
+        finishVkCalls.getAndSet(null)?.invoke()
 
         activeSessions = 0
         snapshotActiveSessions = 0

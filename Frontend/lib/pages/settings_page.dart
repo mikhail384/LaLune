@@ -751,7 +751,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _totsHasData(String provider) {
     if (_decodedTotsProviderData().containsKey(provider)) return true;
     switch (provider) {
-      case 'vk': return _s.totsVkAuthMode == 'autoApi' || _totsVkLinksCtl.text.trim().isNotEmpty;
+      case 'vk': return _s.totsVkAuthMode != 'autoVk' &&
+          (_s.totsVkAuthMode == 'autoApi' || _totsVkLinksCtl.text.trim().isNotEmpty);
       case 'jazz': return _totsJazzDataCtl.text.trim().isNotEmpty;
       case 'ya-docs': return _totsYaDocsDataCtl.text.trim().isNotEmpty;
       case 'mail-docs': return _totsMailDocsDataCtl.text.trim().isNotEmpty;
@@ -906,6 +907,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Widget _buildTotsBlock(VkTokenState vk) {
+    final supportsAutoVk = ref.read(apiClientProvider).isLocalhost && {
+      TargetPlatform.android,
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }.contains(defaultTargetPlatform);
+    final vkModes = {
+      'Ручные': 'manual',
+      'АвтоAPI': 'autoApi',
+      if (supportsAutoVk) 'АвтоВК': 'autoVk',
+    };
+    final vkModeLabel = vkModes.entries
+        .firstWhere((mode) => mode.value == _s.totsVkAuthMode,
+            orElse: () => vkModes.entries.first)
+        .key;
+    final autoVk = vkModeLabel == 'АвтоВК';
     final jazzInfo = IconButton(
       tooltip: 'Jazz',
       visualDensity: VisualDensity.compact,
@@ -935,15 +951,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           percent: _s.totsVkPercent, percentController: _totsVkPercentCtl,
           onPercent: (v) => setState(() => _s = _s.copyWith(totsVkPercent: v)),
           children: [
-            _rowDropdown('VK режим', _s.totsVkAuthMode == 'autoApi' ? 'АвтоAPI' : 'Ручные', const ['Ручные', 'АвтоAPI'], (v) {
+            _rowDropdown('VK режим', vkModeLabel, vkModes.keys.toList(), (v) {
               if (v == 'АвтоAPI' && !vk.hasToken) {
                 Toast.show(context, 'Для АвтоAPI требуется авторизация ВК', isError: true);
                 return;
               }
-              setState(() => _s = _s.copyWith(totsVkAuthMode: v == 'АвтоAPI' ? 'autoApi' : 'manual'));
+              setState(() => _s = _s.copyWith(totsVkAuthMode: vkModes[v]!));
               _markDirty();
             }),
-            if (_s.totsVkAuthMode != 'autoApi') ...[
+            if (vkModeLabel == 'Ручные') ...[
               const SizedBox(height: 8),
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
@@ -959,15 +975,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 onChanged: (_) { setState(() {}); _markDirty(); },
               ),
             ],
+            if (autoVk)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Для ToTS-профилей с VK. Звонки создаются при подключении после входа в аккаунт VK.'),
+              ),
             const SizedBox(height: 8),
-            if (!vk.hasToken)
+            if (!vk.hasToken || vk.fetching)
               _buildLoginButton(vk)
             else
               _buildTokenActiveBadge(),
-            if (_s.totsVkAuthMode == 'autoApi') ...[
+            if (autoVk && vk.hasToken && !vk.fetching)
+              TextButton(onPressed: _onLoginTap, child: const Text('Войти в VK заново')),
+            if (vkModeLabel != 'Ручные') ...[
               const SizedBox(height: 8),
               InputRow(
-                label: 'Воркеров на хеш',
+                label: autoVk ? 'Воркеров на звонок' : 'Воркеров на хеш',
                 controller: _autoApiWorkersCtl,
                 onChanged: (_) => _markDirty(),
               ),

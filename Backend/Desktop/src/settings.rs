@@ -169,7 +169,9 @@ impl Settings {
         self.tots_cups_percent = self.tots_cups_percent.clamp(0, 100);
         self.tots_max_percent = self.tots_max_percent.clamp(0, 100);
         self.tots_telemost_percent = self.tots_telemost_percent.clamp(0, 100);
-        if self.tots_vk_auth_mode != "autoApi" { self.tots_vk_auth_mode = "manual".into(); }
+        if !matches!(self.tots_vk_auth_mode.as_str(), "manual" | "autoApi" | "autoVk") {
+            self.tots_vk_auth_mode = "manual".into();
+        }
 
         if !matches!(self.auth_mode.as_str(), "manual" | "autoApi" | "autoVk" | "externalHashes") { self.auth_mode = "manual".into(); }
         self.external_hashes_url = self.external_hashes_url.trim().to_string();
