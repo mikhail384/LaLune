@@ -1,0 +1,342 @@
+name: Build LaLune test for PC
+on:
+  push:
+    branches: [build-lalune-test-pc-2008]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  FLUTTER_VERSION: '3.47.5'
+  RUST_VERSION: stable
+  TOTS_REVISION: 5150eac6a17d8e55b4c1052412663f686e8238ff
+  LALUNE_VERSION: lalune-test-2008
+jobs:
+  build-token-fetcher:
+    name: "Token Fetcher (Go)"
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache-dependency-path: |
+            Core/TokenFetcher/go.sum
+            Core/WbChatLogin/go.sum
+
+      - name: Go vet and tests
+        working-directory: Core/TokenFetcher
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+
+      - name: Build fetcher binaries
+        working-directory: Core/TokenFetcher
+        run: |
+          set -euo pipefail
+          sh build.sh
+
+      - name: Test and build standalone WB Chat login
+        working-directory: Core/WbChatLogin
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          assets="$GITHUB_WORKSPACE/Backend/Desktop/assets"
+          mkdir -p "$assets"
+          for os in linux windows; do
+            suffix=
+            if [ "$os" = windows ]; then suffix=.exe; fi
+            name="wb-chat-login-$os-amd64$suffix"
+            GOOS="$os" GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w" -o "$temp/$name" .
+            gzip -n -c "$temp/$name" > "$assets/$name.gz"
+          done
+
+      - name: Verify embedded assets
+        run: |
+          set -euo pipefail
+          for asset in \
+            Backend/Desktop/assets/token-fetcher-linux-amd64.gz \
+            Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz \
+            Backend/Desktop/assets/wb-chat-login-linux-amd64.gz \
+            Backend/Desktop/assets/wb-chat-login-windows-amd64.exe.gz; do
+            [ -s "$asset" ] || { echo "::error::$asset missing"; exit 1; }
+            ls -la "$asset"
+          done
+
+      - name: Package release zips (legacy standalone fetcher)
+        run: |
+          set -euo pipefail
+          STAGE=Core/TokenFetcher/output/_staging
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/vk-token-fetcher"
+          gunzip -c Backend/Desktop/assets/token-fetcher-linux-amd64.gz \
+            > "$STAGE/vk-token-fetcher/token-fetcher"
+          chmod +x "$STAGE/vk-token-fetcher/token-fetcher"
+          ( cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/Core/TokenFetcher/LaLuneTokenFetcher_Linux.zip" vk-token-fetcher )
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/vk-token-fetcher"
+          gunzip -c Backend/Desktop/assets/token-fetcher-windows-amd64.exe.gz \
+            > "$STAGE/vk-token-fetcher/token-fetcher.exe"
+          ( cd "$STAGE" && zip -qry "$GITHUB_WORKSPACE/Core/TokenFetcher/LaLuneTokenFetcher_Windows.zip" vk-token-fetcher )
+          rm -rf "$STAGE"
+          ls -la Core/TokenFetcher/*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TokenFetcher-Assets
+          path: Backend/Desktop/assets/*.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LaLuneTokenFetcher-Zips
+          path: Core/TokenFetcher/LaLuneTokenFetcher_*.zip
+          if-no-files-found: error
+
+  build-desktop-windows:
+    name: Desktop Windows
+    needs: build-token-fetcher
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch VK token fetcher and WB login helper
+        uses: actions/download-artifact@v4
+        with:
+          name: TokenFetcher-Assets
+          path: Backend/Desktop/assets
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install VS2022 Community (Native Desktop C++)
+        shell: pwsh
+        run: |
+          choco install visualstudio2022community -y --no-progress `
+            --package-parameters "--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended"
+      - name: Hide VS2026 from vswhere (optional)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          foreach ($p in @(
+            "C:\Program Files\Microsoft Visual Studio\18",
+            "C:\Program Files (x86)\Microsoft Visual Studio\18"
+          )) {
+            if (Test-Path $p) {
+              Rename-Item -Path $p -NewName "18.hidden" -Force -ErrorAction SilentlyContinue
+            }
+          }
+      - name: Verify vswhere
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          Write-Host "--- latest ---"
+          & $vswhere -latest -products * -property installationPath
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Show MSVC paths
+        shell: pwsh
+        run: |
+          Write-Host "VCToolsInstallDir: $env:VCToolsInstallDir"
+          Write-Host "WindowsSdkDir: $env:WindowsSdkDir"
+          Write-Host "WindowsSDKVersion: $env:WindowsSDKVersion"
+          where.exe cl.exe
+          where.exe link.exe
+      - name: Install Pillow (РґР»СЏ make_icons.py)
+        run: python -m pip install --upgrade pip Pillow
+
+      - name: Generate icons (PNGв†’ICO + foreground)
+        run: python make_icons.py
+
+      - name: Flutter doctor (diagnostics)
+        run: flutter doctor -v
+
+      - name: Checkout ToTS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: ${{ env.TOTS_REVISION }}
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build Windows ToTS core
+        working-directory: tots-source
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p tots-client
+          "LALUNE_TOTS_CLIENT=$PWD/target/x86_64-pc-windows-msvc/release/tots-client.exe" >> $env:GITHUB_ENV
+
+      - name: Build (CI mode)
+        shell: cmd
+        run: python build.py --ci --target windows
+
+      - name: Package Windows ToTS core
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'wintun.zip'
+          Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') {
+            throw 'Wintun SHA-256 mismatch'
+          }
+          Expand-Archive $archive (Join-Path $env:RUNNER_TEMP 'wintun-dist') -Force
+          $stage = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'tots-windows')
+          Copy-Item $env:LALUNE_TOTS_CLIENT, tots-source/LICENSE, tots-source/NOTICE $stage
+          Copy-Item tots-source/Providers/jazz-session/LICENSE (Join-Path $stage 'JAZZ-SESSION-LICENSE')
+          Copy-Item "$env:RUNNER_TEMP/wintun-dist/wintun/bin/amd64/wintun.dll" $stage
+          Copy-Item "$env:RUNNER_TEMP/wintun-dist/wintun/LICENSE.txt" (Join-Path $stage 'WINTUN-LICENSE.txt')
+          Set-Content -LiteralPath (Join-Path $stage 'LATEST.ToTS') -Value $env:TOTS_REVISION -Encoding ascii
+          Compress-Archive -Path "$stage/*" -DestinationPath Output/tots-client-x86_64-pc-windows-msvc.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Output-Windows
+          path: Output/*.zip
+          if-no-files-found: error
+
+  publish-windows:
+    needs: build-desktop-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Output-Windows
+          path: release
+      - name: Verify and attach Windows files
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(LaLune-Windows.zip Backend-Windows.zip Installer-Windows.zip tots-client-x86_64-pc-windows-msvc.zip)
+          for file in "${files[@]}"; do
+            test -s "$file"
+            case "$file" in
+              *.zip) unzip -tq "$file" ;;
+              *.tar.gz) tar -tzf "$file" >/dev/null ;;
+            esac
+          done
+          gh release upload lalune-test-2008 "${files[@]}" --repo mikhail384/LaLune
+
+  build-desktop-linux:
+    name: Desktop Linux
+    needs: build-token-fetcher
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch VK token fetcher and WB login helper
+        uses: actions/download-artifact@v4
+        with:
+          name: TokenFetcher-Assets
+          path: Backend/Desktop/assets
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Linux desktop build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev \
+            libstdc++-12-dev
+      - name: Install Pillow (РґР»СЏ make_icons.py)
+        run: python -m pip install --upgrade pip Pillow
+
+      - name: Generate icons
+        run: python make_icons.py
+
+      - name: Checkout ToTS
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: ${{ env.TOTS_REVISION }}
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build Linux ToTS core
+        working-directory: tots-source
+        run: cargo build --locked --release -p tots-client
+
+      - name: Build (CI mode)
+        run: python build.py --ci --target linux
+
+      - name: Package Linux ToTS core
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$TOTS_REVISION" > tots-source/target/release/LATEST.ToTS
+          tar -czf Output/tots-client-x86_64-unknown-linux-gnu.tar.gz \
+            -C tots-source/target/release tots-client LATEST.ToTS \
+            -C "$PWD/tots-source" LICENSE NOTICE Providers/jazz-session/LICENSE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Output-Linux
+          path: |
+            Output/*.zip
+            Output/tots-client-x86_64-unknown-linux-gnu.tar.gz
+          if-no-files-found: error
+
+  publish-linux:
+    needs: build-desktop-linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Output-Linux
+          path: release
+      - name: Verify and attach Linux files
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(LaLune-Linux.zip Backend-Linux.zip tots-client-x86_64-unknown-linux-gnu.tar.gz)
+          for file in "${files[@]}"; do
+            test -s "$file"
+            case "$file" in
+              *.zip) unzip -tq "$file" ;;
+              *.tar.gz) tar -tzf "$file" >/dev/null ;;
+            esac
+          done
+          gh release upload lalune-test-2008 "${files[@]}" --repo mikhail384/LaLune
