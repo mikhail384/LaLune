@@ -73,7 +73,6 @@ class LaLuneVpnService : VpnService() {
         private const val CHANNEL_ID = "lalune_vpn"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "com.lalune.lalune.STOP_FROM_NOTIFICATION"
-        private const val CORE_PORT = 52230
         private const val DEFAULT_TUN_IP = "10.66.67.12"
         private const val DEFAULT_DNS_1 = "8.8.8.8"
         private const val DEFAULT_DNS_2 = "8.8.4.4"
@@ -572,11 +571,12 @@ class LaLuneVpnService : VpnService() {
             }
 
             // WDTToR принимает сырые IP-пакеты на своём порту (--packet-port),
-            // остальные ядра — на общем CORE_PORT.
+            // CSQTT и CSQTTR используют порт своего пакета.
+            val corePort = CoreManager.packetPortFor(packageName)
             val bridgePort = if (snapshotProtocol.equals(CoreManager.PROTO_WDTT, ignoreCase = true)) {
-                routing.optInt("wdttLocalPort", CORE_PORT).coerceIn(1024, 65535)
+                routing.optInt("wdttLocalPort", 9000).coerceIn(1024, 65535)
             } else {
-                CORE_PORT
+                corePort
             }
 
             val socket = try {

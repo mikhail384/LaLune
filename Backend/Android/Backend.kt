@@ -60,6 +60,7 @@ class Backend(private val context: Context) {
         fun portFor(packageName: String): Int = when {
             packageName.endsWith(".codextest") -> TEST_PORT
             packageName.endsWith(".test") -> LALUNE_TEST_PORT
+            packageName.endsWith(".vkfix") -> 1065
             else -> PORT
         }
 

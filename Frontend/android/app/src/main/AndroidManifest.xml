@@ -35,7 +35,7 @@
     </queries>
 
     <application
-        android:label="LaLune"
+        android:label="LaLune test"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
@@ -82,7 +82,7 @@
             android:name="com.lalune.lalune.LaLuneTileService"
             android:exported="true"
             android:icon="@drawable/ic_lalune_tile"
-            android:label="LaLune"
+            android:label="LaLune test"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

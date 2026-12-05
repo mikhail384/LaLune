@@ -22,6 +22,9 @@ class CoreManager(private val context: Context) {
 
         @Volatile private var activeCore: Process? = null
 
+        fun packetPortFor(packageName: String): Int =
+            if (packageName.endsWith(".vkfix")) 52231 else 52230
+
         /**
          * Kills core processes of THIS app that nobody manages any more (left by a
          * previous Backend instance). Matches by the native library directory, so
@@ -596,7 +599,7 @@ class CoreManager(private val context: Context) {
                 "--peer", peer,
                 "--vk-hash-mode", hashMode,
                 "--vk-auth-mode", vkAuthMode,
-                "--listen", "127.0.0.1:52230",
+                "--listen", "127.0.0.1:${packetPortFor(context.packageName)}",
                 "-n", workers.toString(),
                 "--obfs", obfs,
                 "--fingerprint", fingerprint,
@@ -626,7 +629,7 @@ class CoreManager(private val context: Context) {
             "-peer", peer,
             "-password", password,
             "-n", workers.toString(),
-            "-listen", "127.0.0.1:52230",
+            "-listen", "127.0.0.1:${packetPortFor(context.packageName)}",
             "-obfs", obfs,
             "-fingerprint", fingerprint,
             "-client-ids", clientIds,
