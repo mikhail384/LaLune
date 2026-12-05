@@ -29,6 +29,7 @@ use std::convert::Infallible;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::config::{parse_link_for_protocol, ConfigItem};
@@ -877,6 +878,17 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     }
 
     let mut settings = state.settings.read().clone();
+    let vk_bootstrap = if kind == ProtocolKind::Csqttr && settings.auth_mode == "autoVk" {
+        let Some(token) = vk::read_token(&state.app_dir) else {
+            return err(400, "Авторизуйтесь в ВК перед подключением");
+        };
+        match protocol::csqttr_vk_bootstrap(&token) {
+            Ok(data) => Some(data),
+            Err(error) => return err(400, error.to_string()),
+        }
+    } else {
+        None
+    };
     let mut auto_api_call_ids: Vec<String> = Vec::new();
 
     if matches!(kind, ProtocolKind::Csqtt | ProtocolKind::Csqttr)
@@ -1069,7 +1081,12 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     };
     #[cfg(not(target_os = "macos"))]
     let env = Vec::new();
-    let core = match CoreProcess::spawn(
+    let stdin = if vk_bootstrap.is_some() {
+        std::process::Stdio::piped()
+    } else {
+        stdin
+    };
+    let mut core = match CoreProcess::spawn(
         &core_path,
         &args,
         &state.logs_path,
@@ -1088,6 +1105,23 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             return err(500, format!("spawn failed: {}", e));
         }
     };
+    if let Some(data) = vk_bootstrap {
+        let written = if let Some(input) = core.child.stdin.as_mut() {
+            matches!(
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    input.write_all(data.as_bytes()).await?;
+                    input.flush().await
+                }).await,
+                Ok(Ok(()))
+            )
+        } else {
+            false
+        };
+        if !written {
+            let _ = core.kill().await;
+            return err(500, "Не удалось передать авторизацию ВК ядру CSQTTR");
+        }
+    }
     #[cfg(target_os = "linux")]
     state.vpn.core_uid.store(core.user.as_ref().map_or(0, |user| user.uid), std::sync::atomic::Ordering::Release);
     state.vpn.core_pid.store(core.child.id().unwrap_or(0), std::sync::atomic::Ordering::Release);
