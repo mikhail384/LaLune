@@ -878,11 +878,11 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     }
 
     let mut settings = state.settings.read().clone();
-    let vk_bootstrap = if kind == ProtocolKind::Csqttr && settings.auth_mode == "autoVk" {
+    let vk_bootstrap = if kind.supports_auto_vk() && settings.auth_mode == "autoVk" {
         let Some(token) = vk::read_token(&state.app_dir) else {
             return err(400, "Авторизуйтесь в ВК перед подключением");
         };
-        match protocol::csqttr_vk_bootstrap(&token) {
+        match protocol::vk_account_bootstrap(&token) {
             Ok(data) => Some(data),
             Err(error) => return err(400, error.to_string()),
         }
@@ -1119,7 +1119,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         };
         if !written {
             let _ = core.kill().await;
-            return err(500, "Не удалось передать авторизацию ВК ядру CSQTTR");
+            return err(500, format!("Не удалось передать авторизацию ВК ядру {}", kind.id()));
         }
     }
     #[cfg(target_os = "linux")]

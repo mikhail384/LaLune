@@ -1,14 +1,14 @@
 name: Build LaLune test for PC
 on:
   push:
-    branches: [build-lalune-test-pc-2009]
+    branches: [build-lalune-test-pc-2010]
 permissions:
   contents: read
 env:
   PYTHONUTF8: '1'
   FLUTTER_VERSION: '3.47.5'
   RUST_VERSION: stable
-  LALUNE_VERSION: lalune-test-2009
+  LALUNE_VERSION: lalune-test-2010
 jobs:
   build-token-fetcher:
     name: "Token Fetcher (Go)"
@@ -200,7 +200,7 @@ jobs:
               *.tar.gz) tar -tzf "$file" >/dev/null ;;
             esac
           done
-          gh release upload lalune-test-2009 "${files[@]}" --repo mikhail384/LaLune
+          gh release upload lalune-test-2010 "${files[@]}" --repo mikhail384/LaLune
 
   build-desktop-linux:
     name: Desktop Linux
@@ -247,7 +247,7 @@ jobs:
       - name: Build Linux packages
         run: python build.py --ci --target linux
 
-      - name: Test CSQTTR Auto VK
+      - name: Test CSQTT and CSQTTR Auto VK
         run: cargo test --release --manifest-path Backend/Desktop/Cargo.toml csqttr_vk_tests
 
       - name: Include the verified Linux ToTS archive
@@ -290,4 +290,4 @@ jobs:
               *.tar.gz) tar -tzf "$file" >/dev/null ;;
             esac
           done
-          gh release upload lalune-test-2009 "${files[@]}" --repo mikhail384/LaLune
+          gh release upload lalune-test-2010 "${files[@]}" --repo mikhail384/LaLune

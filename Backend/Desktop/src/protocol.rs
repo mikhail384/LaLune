@@ -35,6 +35,10 @@ impl ProtocolKind {
         }
     }
 
+    pub fn supports_auto_vk(self) -> bool {
+        matches!(self, Self::Csqtt | Self::Csqttr)
+    }
+
     pub fn id(&self) -> &'static str {
         match self {
             Self::Csqtt => "CSQTT",
@@ -183,7 +187,7 @@ pub fn build_args(
         .unwrap_or(ProtocolKind::Csqtt);
 
     Ok(match kind {
-        ProtocolKind::Csqtt | ProtocolKind::Csqttr => build_csqtt_args(config, settings, listen_port, kind),
+        ProtocolKind::Csqtt | ProtocolKind::Csqttr => build_csqtt_args(config, settings, listen_port),
         ProtocolKind::Tots => build_tots_args(config, settings)?,
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
     })
@@ -542,7 +546,6 @@ fn build_csqtt_args(
     config: &ConfigItem,
     settings: &Settings,
     listen_port: u16,
-    kind: ProtocolKind,
 ) -> Vec<String> {
     // Fallback: если в конфиге хешей нет — берём из settings.vk_hashes.
     // Это позволяет UI сохранять хеши в settings.vkHashes и не привязывать
@@ -569,7 +572,6 @@ fn build_csqtt_args(
         settings.auth_mode.clone()
     };
     let is_auto_vk = auth_mode == "autoVk";
-    let use_account_bootstrap = is_auto_vk && kind == ProtocolKind::Csqttr;
 
     let hash_mode = if is_auto_vk { "auto_js" } else { "manual" };
     let vk_auth_mode = if is_auto_vk {
@@ -604,13 +606,6 @@ fn build_csqtt_args(
         args.push(hashes);
     }
 
-    if is_auto_vk && !use_account_bootstrap {
-        if let Some(token) = read_vk_token_for_core() {
-            args.push("--token".into());
-            args.push(token);
-        }
-    }
-
     if config.protocol.trim().eq_ignore_ascii_case("CSQTT 2.1.9")
         && !settings.device_id.trim().is_empty()
     {
@@ -629,14 +624,14 @@ fn build_csqtt_args(
     if settings.allow_hash_redistribution {
         args.push("--allow-hash-redistribution".into());
     }
-    if settings.validate_vk_hashes && !use_account_bootstrap {
+    if settings.validate_vk_hashes && !is_auto_vk {
         args.push("--validate-vk-hashes".into());
     }
 
     args
 }
 
-pub fn csqttr_vk_bootstrap(token: &str) -> Result<String> {
+pub fn vk_account_bootstrap(token: &str) -> Result<String> {
     let payload = STANDARD.encode(serde_json::to_vec(&serde_json::json!({ "token": token }))?);
     if payload.len() > 32 * 1024 {
         return Err(anyhow!("Данные авторизации ВК слишком велики"));
@@ -644,28 +639,26 @@ pub fn csqttr_vk_bootstrap(token: &str) -> Result<String> {
     Ok(format!("VK_JS_BOOTSTRAP:{payload}\n"))
 }
 
-fn read_vk_token_for_core() -> Option<String> {
-    let dir = crate::state::app_dir().ok()?;
-    crate::vk::read_token(&dir)
-}
-
 #[cfg(test)]
 mod csqttr_vk_tests {
     use super::*;
 
     #[test]
-    fn auto_vk_uses_stdin_bootstrap_for_csqttr() {
-        let config = ConfigItem { protocol: "CSQTTR".into(), ..ConfigItem::default() };
+    fn auto_vk_uses_stdin_bootstrap_for_csqtt_cores() {
         let settings = Settings {
             auth_mode: "autoVk".into(),
             validate_vk_hashes: true,
             ..Settings::default()
         };
-        let args = build_args(&config, &settings, CORE_LISTEN_PORT).unwrap();
-        assert!(args.windows(2).any(|pair| pair[0] == "--vk-auth-mode" && pair[1] == "auto_js"));
-        assert!(!args.iter().any(|arg| matches!(arg.as_str(), "--vk" | "--token" | "--validate-vk-hashes")));
+        for name in ["CSQTT", "CSQTT 2.1.9", "CSQTT 2.5.1", "CSQTTR"] {
+            let config = ConfigItem { protocol: name.into(), ..ConfigItem::default() };
+            assert!(ProtocolKind::from_id(name).unwrap().supports_auto_vk());
+            let args = build_args(&config, &settings, CORE_LISTEN_PORT).unwrap();
+            assert!(args.windows(2).any(|pair| pair[0] == "--vk-auth-mode" && pair[1] == "auto_js"));
+            assert!(!args.iter().any(|arg| matches!(arg.as_str(), "--vk" | "--token" | "--validate-vk-hashes")));
+        }
 
-        let frame = csqttr_vk_bootstrap("fixture-token").unwrap();
+        let frame = vk_account_bootstrap("fixture-token").unwrap();
         let data = frame.strip_prefix("VK_JS_BOOTSTRAP:").unwrap().strip_suffix('\n').unwrap();
         let payload = STANDARD.decode(data).unwrap();
         let decoded: Value = serde_json::from_slice(&payload).unwrap();

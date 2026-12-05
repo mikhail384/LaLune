@@ -590,7 +590,8 @@ class CoreManager(private val context: Context) {
             .filter { it.isNotEmpty() }
             .take(6)
 
-        if (protocol.equals(PROTO_CSQTTR, ignoreCase = true)) {
+        val isCsqttr = protocol.equals(PROTO_CSQTTR, ignoreCase = true)
+        if (isCsqttr || autoVk) {
             val hashMode = if (autoVk) "auto_js" else "manual"
             val vkAuthMode = if (autoVk) "auto_js"
                 else settings.optString("vkAuthMode", "vkcalls").ifBlank { "vkcalls" }
@@ -607,6 +608,12 @@ class CoreManager(private val context: Context) {
                 "--captcha-mode", captchaMode,
                 "--turn-transport", turnTransport,
             )
+            if (!isCsqttr) {
+                args.addAll(listOf("--password", password))
+                if (protocol.equals(PROTO_CSQTT_219, ignoreCase = true) && deviceId.isNotEmpty()) {
+                    args.addAll(listOf("--device-id", deviceId))
+                }
+            }
             if (!autoVk && clean.isNotEmpty()) {
                 args.add("--vk")
                 args.add(clean.joinToString(","))

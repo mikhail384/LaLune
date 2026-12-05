@@ -1628,7 +1628,9 @@ class Backend(private val context: Context) {
             hashes
         }
 
-        val autoVkToken = if (protocol.equals(CoreManager.PROTO_CSQTTR, ignoreCase = true) &&
+        val autoVkToken = if (
+            listOf(PROTO_CSQTT, PROTO_CSQTT_219, PROTO_CSQTT_251, CoreManager.PROTO_CSQTTR)
+                .any { protocol.equals(it, ignoreCase = true) } &&
             authMode.equals("autoVk", ignoreCase = true)
         ) {
             readVkToken()?.trim()?.takeIf { it.isNotEmpty() }
