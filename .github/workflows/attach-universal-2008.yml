@@ -1,0 +1,19 @@
+name: Attach universal APK 2008
+on:
+  push:
+    branches: [publish-universal-2008]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and attach the published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name=LaLune-test-2008-universal.apk
+          curl --fail --location --silent --show-error --retry 3 -o "$name" "https://media.githubusercontent.com/media/mikhail384/LaLune/5755a9a7129dbbab4c0f3ba18c388322cb6452f1/$name"
+          printf '%s  %s\n' 97a8c5ea122c47c97f8e8d054d223ddc57027015966a6fb58aac97b9292997a2 "$name" | sha256sum --check
+          gh release upload lalune-test-2008 "$name" --repo mikhail384/LaLune
