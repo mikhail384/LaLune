@@ -1,0 +1,21 @@
+name: Attach LaLune test 2010 APK
+on:
+  push:
+    branches: [publish-lalune-test-android-2010]
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify and attach signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name=LaLune-test-2010-arm64.apk
+          printf '%s  %s\n' 2fb4dac08d012b9f5b7b1cb0e2f0cf01faec9bb9945cded44b71920e43e8dd08 "$name" | sha256sum --check
+          gh release upload lalune-test-2010 "$name" --repo mikhail384/LaLune
