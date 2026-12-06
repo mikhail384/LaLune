@@ -129,6 +129,11 @@ func condenseLaunchError(err error) string {
 		return strings.Join(found, " | ")
 	}
 	// No recognised cause: keep the first line, which at least names the stage.
-	first, _, _ := strings.Cut(text, "\n")
-	return strings.TrimSpace(strings.TrimPrefix(first, "Browser logs:"))
+	for _, line := range strings.Split(text, "\n") {
+		clean := strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "║╔╗╚╝═ "))
+		if clean != "" && clean != "Browser logs:" && clean != "Call log:" && !strings.HasPrefix(clean, "<launch") {
+			return clean
+		}
+	}
+	return "Chromium завершился без диагностического сообщения"
 }

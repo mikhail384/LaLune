@@ -107,6 +107,13 @@ func TestCondenseLaunchErrorKeepsSomethingForUnknownCauses(t *testing.T) {
 	}
 }
 
+func TestCondenseLaunchErrorSkipsEmptyBrowserLogHeader(t *testing.T) {
+	got := condenseLaunchError(errors.New("target closed\nBrowser logs:\n\n<launching> /usr/bin/chromium\nBrowser process terminated"))
+	if got != "Browser process terminated" {
+		t.Fatalf("unexpected diagnostic: %q", got)
+	}
+}
+
 func TestCondenseLaunchErrorToleratesNil(t *testing.T) {
 	if got := condenseLaunchError(nil); got != "" {
 		t.Fatalf("nil error produced %q", got)

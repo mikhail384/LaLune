@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -272,19 +274,39 @@ func fetchToken(
 
 	// Persistent context: cookies and localStorage are stored in userDataDir,
 	// so the second run usually returns a token without a password prompt.
-	context, err := pw.Chromium.LaunchPersistentContext(userDataDir,
-		playwright.BrowserTypeLaunchPersistentContextOptions{
-			Headless:   playwright.Bool(headless),
-			Args:       chromiumArgs(headless),
-			Locale:     playwright.String("ru-RU"),
-			TimezoneId: playwright.String("Europe/Moscow"),
-			// Без этого Playwright навязывает окну viewport 1280x720, и на
-			// экране 1920x1080 окно выходит 1288x851 — выше, чем монитор.
-			// Нижняя часть формы ВК (кнопка «Продолжить») уезжает за край, и
-			// войти невозможно. NoViewport отдаёт размер окна оконному
-			// менеджеру, то есть делает его таким, каким его видит система.
-			NoViewport: playwright.Bool(true),
-		})
+	options := playwright.BrowserTypeLaunchPersistentContextOptions{
+		Headless:   playwright.Bool(headless),
+		Args:       chromiumArgs(headless),
+		Locale:     playwright.String("ru-RU"),
+		TimezoneId: playwright.String("Europe/Moscow"),
+		// Без этого Playwright навязывает окну viewport 1280x720, и на
+		// экране 1920x1080 окно выходит 1288x851 — выше, чем монитор.
+		// Нижняя часть формы ВК (кнопка «Продолжить») уезжает за край, и
+		// войти невозможно. NoViewport отдаёт размер окна оконному
+		// менеджеру, то есть делает его таким, каким его видит система.
+		NoViewport: playwright.Bool(true),
+	}
+	context, err := pw.Chromium.LaunchPersistentContext(userDataDir, options)
+	if err != nil && runtime.GOOS == "linux" && ctx.Err() == nil {
+		for _, name := range []string{"chromium", "chromium-browser", "google-chrome-stable", "google-chrome"} {
+			path, lookupErr := exec.LookPath(name)
+			if lookupErr != nil {
+				continue
+			}
+			// A distribution browser may have a different major version.
+			// Keep its profile separate from Playwright's browser.
+			fallbackDir := userDataDir + "-system"
+			if profileErr := profileProblem(fallbackDir); profileErr != "" {
+				logf("[LaLune] %s", profileErr)
+				break
+			}
+			logf("[LaLune] Chromium Playwright не запустился: %s", condenseLaunchError(err))
+			logf("[LaLune] Пробую системный браузер: %s", name)
+			options.ExecutablePath = playwright.String(path)
+			context, err = pw.Chromium.LaunchPersistentContext(fallbackDir, options)
+			break
+		}
+	}
 	if err != nil {
 		// Полный дамп Playwright в окно не влезает, а причина всегда внутри
 		// него — оставляем строки, которые её называют.

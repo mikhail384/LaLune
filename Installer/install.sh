@@ -13,12 +13,13 @@ REPO_LALUNE="Endlad2/LaLune"
 REPO_CSQTT="Endlad2/csqtt-core"
 REPO_CSQTTR="Endlad2/csqttr-core"
 
-URL_LALUNE_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/LaLune-Linux.zip"
-URL_BACKEND_ZIP="https://github.com/${REPO_LALUNE}/releases/latest/download/Backend-Linux.zip"
+RELEASE_BASE="${LALUNE_RELEASE_BASE:-https://github.com/${REPO_LALUNE}/releases/latest/download}"
+URL_LALUNE_ZIP="$RELEASE_BASE/LaLune-Linux.zip"
+URL_BACKEND_ZIP="$RELEASE_BASE/Backend-Linux.zip"
 URL_LATEST_CSQTT="https://raw.githubusercontent.com/${REPO_CSQTT}/refs/heads/main/LATEST"
 URL_CSQTTR_LATEST="https://raw.githubusercontent.com/${REPO_CSQTTR}/refs/heads/main/LATEST"
 URL_ICON="https://raw.githubusercontent.com/${REPO_LALUNE}/refs/heads/main/icon.ico"
-URL_TOTS_LINUX="https://github.com/${REPO_LALUNE}/releases/latest/download/tots-client-x86_64-unknown-linux-gnu.tar.gz"
+URL_TOTS_LINUX="$RELEASE_BASE/tots-client-x86_64-unknown-linux-gnu.tar.gz"
 REPO_MRTT="Endlad2/MRTT"
 URL_MRTT_LINUX="https://github.com/${REPO_MRTT}/releases/latest/download/mrtt-client-linux-amd64"
 URL_MDTT_LINUX="https://github.com/${REPO_MRTT}/releases/latest/download/mdtt-client-linux-amd64"
@@ -82,11 +83,15 @@ download() {
 
 unzip_overwrite() {
     local zip="$1" dest="$2"
-    if ! command -v unzip >/dev/null 2>&1; then
-        fail "Нужен unzip."; exit 1
-    fi
     mkdir -p "$dest"
-    unzip -oq "$zip" -d "$dest"
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -oq "$zip" -d "$dest"
+    elif command -v bsdtar >/dev/null 2>&1; then
+        bsdtar -xf "$zip" -C "$dest"
+    else
+        fail "Для распаковки нужен unzip или bsdtar (Arch: пакет libarchive)."
+        return 1
+    fi
 }
 
 install_desktop_entry() {
@@ -123,7 +128,16 @@ main() {
     csqtt_asset="$(detect_csqtt_asset)"
     gray "CSQTT:    $csqtt_asset"
 
-    mkdir -p "$TEMP_DIR"
+    if ! command -v unzip >/dev/null 2>&1 && ! command -v bsdtar >/dev/null 2>&1; then
+        fail "Для распаковки нужен unzip или bsdtar (Arch: пакет libarchive)."
+        exit 1
+    fi
+    if [ "$CI_MODE" = "0" ]; then
+        TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lalune-install.XXXXXXXX")"
+        trap 'rm -rf -- "$TEMP_DIR"' EXIT
+    else
+        mkdir -p "$TEMP_DIR"
+    fi
 
     step "Получаю файлы..."
     local lalune_zip="${TEMP_DIR}/LaLune-Linux.zip"
@@ -133,7 +147,11 @@ main() {
     local csqtt219_exe="${TEMP_DIR}/csqtt-219"
     local latest_csqtt219="${TEMP_DIR}/LATEST.CSQTT-2.1.9"
     local csqttr_asset="${csqtt_asset}"
-    local csqttr_exe="${TEMP_DIR}/${csqttr_asset}"
+    local csqttr_exe="${TEMP_DIR}/csqttr-${csqttr_asset}"
+    if [ "$CI_MODE" = "1" ] && [ ! -f "$csqttr_exe" ]; then
+        # Older CI staging directories used the unprefixed asset name.
+        csqttr_exe="${TEMP_DIR}/${csqttr_asset}"
+    fi
     local latest_csqttr="${TEMP_DIR}/LATEST.CSQTTR"
     local latest_csqtt="${TEMP_DIR}/LATEST.Csqtt"
     local icon_file="${TEMP_DIR}/icon.ico"
