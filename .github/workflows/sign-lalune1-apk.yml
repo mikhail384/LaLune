@@ -76,10 +76,10 @@ jobs:
           keytool -list -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" \
             -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
 
-          expected_cert=4b40f467c939c9d19a551ae6e06e51414d46fb6873c20ae430725461e3673089
+          expected_cert=2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0
           actual_cert="$(keytool -exportcert -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)"
           if [[ "$actual_cert" != "$expected_cert" ]]; then
-            echo "::error::Signing certificate $actual_cert does not match LaLune 1.1.4-2138da7 ($expected_cert)."
+            echo "::error::Signing certificate $actual_cert does not match LaLune 0.9.18-e0ddf5d ($expected_cert)."
             exit 1
           fi
 
@@ -404,7 +404,7 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/lalune-apk-signature.txt"
-          grep -Fqx "Signer #1 certificate SHA-256 digest: 4b40f467c939c9d19a551ae6e06e51414d46fb6873c20ae430725461e3673089" "$RUNNER_TEMP/lalune-apk-signature.txt"
+          grep -Fqx "Signer #1 certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0" "$RUNNER_TEMP/lalune-apk-signature.txt"
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/lalune-apk-badging.txt"
           grep -F "package: name='com.lalune.lalune.test' versionCode='1001007' versionName='1.1.7'" "$RUNNER_TEMP/lalune-apk-badging.txt"
