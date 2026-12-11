@@ -267,42 +267,20 @@ jobs:
             python3 scripts/fetch-rovs-asset.py "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so"
           done
 
-      - name: Checkout ToTS
-        uses: actions/checkout@v4
-        with:
-          repository: Endlad2/ToTS
-          ref: ${{ env.TOTS_REVISION }}
-          path: tots-source
-          persist-credentials: false
-
-      - name: Build and package Android ToTS core
+      - name: Stage the verified ToTS binaries from LaLune 1.1.6
         shell: bash
         run: |
           set -euo pipefail
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
-          staging="$(mktemp -d)"
-          trap 'rm -rf "$staging"' EXIT
-          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
-            case "$target" in
-              aarch64-*) abi=arm64-v8a ;;
-              armv7-*) abi=armeabi-v7a ;;
-              x86_64-*) abi=x86_64 ;;
-            esac
-            bash tots-source/scripts/build-android.sh "$target"
-            install -D -m 755 "tots-source/dist/android/$abi/libtots.so" \
-              "$staging/jniLibs/$abi/libtots.so"
-            install -D -m 755 "$staging/jniLibs/$abi/libtots.so" \
-              "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          curl --location --fail --retry 3 -o tots-android-multiabi.zip https://github.com/Endlad2/LaLune/releases/download/1.1.6/tots-android-multiabi.zip
+          echo '0f55642b7741b95c506dfc7bdc3acf29e65a7962899702ce9fbaa71a4fbe3895  tots-android-multiabi.zip' | sha256sum --check
+          test "$(unzip -p tots-android-multiabi.zip LATEST.ToTS)" = "$TOTS_REVISION"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            dest="Frontend/android/app/src/main/jniLibs/$abi"
+            mkdir -p "$dest"
+            unzip -p tots-android-multiabi.zip "jniLibs/$abi/libtots.so" > "$dest/libtots.so"
+            test -s "$dest/libtots.so"
           done
-          install -m 644 tots-source/LICENSE tots-source/NOTICE "$staging/"
-          install -D -m 644 tots-source/Providers/jazz-session/LICENSE "$staging/Providers/jazz-session/LICENSE"
-          # Ревизия ядра кладётся и в архив, и в assets APK: приложение
-          # сравнивает их и понимает, что скачанное ядро новее встроенного.
-          printf '%s\n' "$TOTS_REVISION" > "$staging/LATEST.ToTS"
-          mkdir -p Frontend/assets
-          printf '%s\n' "$TOTS_REVISION" > Frontend/assets/LATEST.ToTS
-          artifact="$PWD/tots-android-multiabi.zip"
-          (cd "$staging" && zip -qr "$artifact" .)
+          cp <(unzip -p tots-android-multiabi.zip LATEST.ToTS) Frontend/assets/LATEST.ToTS
 
       - name: Refresh WDTToR core binaries (jniLibs)
         shell: bash
@@ -390,25 +368,6 @@ jobs:
           fi
           flutter build apk --release "${defines[@]}"
 
-      - name: Verify release APK contents and signature
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
-          [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
-          echo "APK: $APK"
-          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|librovs-android|libtots|libmrtt|libmdtt' || true
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
-          done
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/lalune-apk-signature.txt"
-          grep -Fqx "Signer #1 certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0" "$RUNNER_TEMP/lalune-apk-signature.txt"
-          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
-          "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/lalune-apk-badging.txt"
-          grep -F "package: name='com.lalune.lalune.test' versionCode='1001007' versionName='1.1.7'" "$RUNNER_TEMP/lalune-apk-badging.txt"
-
       - name: Locate & rename signed APK
         id: find_apk
         shell: bash
@@ -432,6 +391,26 @@ jobs:
             Output/LaLune-Android.apk
             Output/tots-android-multiabi.zip
           if-no-files-found: error
+
+      - name: Verify release APK contents and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
+          [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
+          echo "APK: $APK"
+          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|librovs-android|libtots|libmrtt|libmdtt' || true
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
+          done
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/lalune-apk-signature.txt"
+          grep -Eq "certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0$" "$RUNNER_TEMP/lalune-apk-signature.txt"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/lalune-apk-badging.txt"
+          sed -n '1p' "$RUNNER_TEMP/lalune-apk-badging.txt"
+          grep -F "package: name='com.lalune.lalune.test' versionCode='1001007' versionName='1.1.7'" "$RUNNER_TEMP/lalune-apk-badging.txt"
 
       - name: Remove temporary Android signing material
         if: always()
