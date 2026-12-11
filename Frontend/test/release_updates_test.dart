@@ -129,7 +129,8 @@ void main() {
     );
     await tester.tap(find.text('Проверить'));
     await tester.pumpAndSettle();
-    expect(find.text('Доступно обновление: Версия 1.0.1'), findsOneWidget);
+    expect(find.text('Доступно обновление LaLune'), findsOneWidget);
+    expect(find.text(_tag), findsOneWidget);
     expect(find.text('Исправлена кнопка подключения'), findsOneWidget);
     await tester.tap(find.text('Открыть релиз'));
     await tester.pumpAndSettle();

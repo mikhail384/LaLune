@@ -301,6 +301,27 @@ class MainActivity : FlutterActivity() {
                     maxTurnBridge.stop()
                     result.success(true)
                 }
+                "installUpdate" -> {
+                    try {
+                        val root = java.io.File(cacheDir, "lalune-updates").canonicalFile
+                        val apk = java.io.File(call.argument<String>("path").orEmpty()).canonicalFile
+                        require(apk.parentFile?.parentFile == root && apk.name == "LaLune-Android.apk" && apk.isFile)
+                        if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                            pendingUpdate = apk
+                            startActivityForResult(
+                                Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    android.net.Uri.parse("package:$packageName")),
+                                UPDATE_PERMISSION_REQUEST
+                            )
+                        } else {
+                            launchUpdateInstaller(apk)
+                        }
+                        result.success(null)
+                    } catch (error: Exception) {
+                        pendingUpdate = null
+                        result.error("install_failed", "Не удалось открыть установщик Android", null)
+                    }
+                }
                 "openUrl" -> {
                     // Только https-ссылки; открывает браузер/Telegram.
                     val url = call.argument<String>("url").orEmpty()
@@ -533,8 +554,30 @@ private val maxSessionProbe = """
         }
     }
 
+    private val UPDATE_PERMISSION_REQUEST = 7106
+    private var pendingUpdate: java.io.File? = null
+
+    private fun launchUpdateInstaller(apk: java.io.File) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", apk)
+        startActivity(Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == UPDATE_PERMISSION_REQUEST) {
+            val apk = pendingUpdate
+            pendingUpdate = null
+            if (apk != null && android.os.Build.VERSION.SDK_INT >= 26 && packageManager.canRequestPackageInstalls()) {
+                try {
+                    launchUpdateInstaller(apk)
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(this, "Не удалось открыть установщик Android", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         if (requestCode == REQ_VPN) {
             if (resultCode == RESULT_OK) {
                 sharedBackend?.onVpnPermissionGranted()

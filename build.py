@@ -285,18 +285,26 @@ def build_frontend(target_os: str) -> Path:
     run(["flutter", "pub", "get"], cwd=FRONTEND, label="flutter pub get")
 
     release_define = f"--dart-define=LALUNE_RELEASE_TAG={os.environ['LALUNE_VERSION']}"
+    if os.environ.get("GITHUB_REF") == "refs/heads/codex/in-app-updates":
+        release_define = [
+            release_define,
+            f"--dart-define=LALUNE_RELEASE_REPOSITORY={os.environ['GITHUB_REPOSITORY']}",
+            "--dart-define=LALUNE_PREVIEW_UPDATES=true",
+        ]
+    else:
+        release_define = [release_define]
     # ── flutter build ────────────────────────────────────────
     if target_os == "windows":
-        run(["flutter", "build", "windows", "--release", release_define], cwd=FRONTEND,
+        run(["flutter", "build", "windows", "--release", *release_define], cwd=FRONTEND,
             label="flutter build windows --release")
         result_dir = FRONTEND / "build" / "windows" / "x64" / "runner" / "Release"
     elif target_os == "linux":
-        run(["flutter", "build", "linux", "--release", release_define], cwd=FRONTEND,
+        run(["flutter", "build", "linux", "--release", *release_define], cwd=FRONTEND,
             label="flutter build linux --release")
         linux_arch = "arm64" if platform.machine() in {"aarch64", "arm64"} else "x64"
         result_dir = FRONTEND / "build" / "linux" / linux_arch / "release" / "bundle"
     elif target_os == "macos":
-        run(["flutter", "build", "macos", "--release", release_define], cwd=FRONTEND,
+        run(["flutter", "build", "macos", "--release", *release_define], cwd=FRONTEND,
             label="flutter build macos --release")
         result_dir = FRONTEND / "build" / "macos" / "Build" / "Products" / "Release" / "lalune.app"
     else:

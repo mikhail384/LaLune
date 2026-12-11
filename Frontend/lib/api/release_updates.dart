@@ -11,6 +11,11 @@ const installedRelease = String.fromEnvironment(
   'LALUNE_RELEASE_TAG',
   defaultValue: 'dev',
 );
+const releaseRepository = String.fromEnvironment(
+  'LALUNE_RELEASE_REPOSITORY',
+  defaultValue: 'Endlad2/LaLune',
+);
+const previewUpdates = bool.fromEnvironment('LALUNE_PREVIEW_UPDATES');
 
 class ReleaseUpdates {
   ReleaseUpdates(this.client, {this.installedTag = installedRelease});
@@ -22,14 +27,14 @@ class ReleaseUpdates {
     r'^v?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:-([0-9a-f]{7,40}))?$',
     caseSensitive: false,
   );
-  static const _repo = '/repos/Endlad2/LaLune/releases';
+  static const _repo = '/repos/$releaseRepository/releases';
   static String _canonical(String version) =>
       version.trim().toLowerCase().replaceFirst(RegExp(r'^v'), '');
 
-  Future<Map<String, dynamic>?> _release(String path) async {
+  Future<Object?> _getReleaseData(String path) async {
     final response = await client
         .get(
-          Uri.https('api.github.com', '$_repo/$path'),
+          Uri.https('api.github.com', path.isEmpty ? _repo : '$_repo/$path'),
           headers: {'Accept': 'application/vnd.github+json'},
         )
         .timeout(const Duration(seconds: 8));
@@ -37,13 +42,65 @@ class ReleaseUpdates {
     if (response.statusCode != 200) {
       throw StateError('GitHub Releases: HTTP ${response.statusCode}');
     }
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
+  Future<Map<String, dynamic>?> _release(String path) async =>
+      await _getReleaseData(path) as Map<String, dynamic>?;
+
+  Future<Map<String, dynamic>?> _latest() async {
+    if (!previewUpdates) return _release('latest');
+    final releases = await _getReleaseData('') as List<dynamic>? ?? [];
+    final previews =
+        releases.whereType<Map<String, dynamic>>().where((entry) {
+          final tag = entry['tag_name'];
+          return entry['draft'] == false &&
+              entry['prerelease'] == true &&
+              tag is String &&
+              _tagPattern.hasMatch(tag) &&
+              DateTime.tryParse(entry['published_at'] as String? ?? '') != null;
+        }).toList();
+    previews.sort(
+      (a, b) => DateTime.parse(
+        b['published_at'] as String,
+      ).compareTo(DateTime.parse(a['published_at'] as String)),
+    );
+    return previews.isEmpty ? null : previews.first;
+  }
+
+  Map<String, ReleaseAsset> _assets(Map<String, dynamic> release, String tag) {
+    final result = <String, ReleaseAsset>{};
+    for (final item in release['assets'] as List<dynamic>? ?? []) {
+      if (item is! Map<String, dynamic>) continue;
+      final name = item['name'];
+      final digest = item['digest'];
+      final size = item['size'];
+      if (name is! String ||
+          !RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]+$').hasMatch(name) ||
+          digest is! String ||
+          !RegExp(r'^sha256:[0-9a-f]{64}$').hasMatch(digest) ||
+          size is! int ||
+          size <= 0 ||
+          item['state'] != 'uploaded') {
+        continue;
+      }
+      result[name] = ReleaseAsset(
+        name: name,
+        url: Uri.https(
+          'github.com',
+          '/$releaseRepository/releases/download/$tag/$name',
+        ),
+        size: size,
+        sha256: digest.substring(7),
+      );
+    }
+    return Map.unmodifiable(result);
   }
 
   /// Published tags like 1.0.1-7fb0953 use a git SHA, not a SemVer
   /// prerelease identifier. Never compare the SHA lexically.
   Future<({String latestTag, UpdateInfo? update})> check() async {
-    final latest = await _release('latest');
+    final latest = await _latest();
     if (latest == null) return (latestTag: '', update: null);
     final tag = latest['tag_name'] as String? ?? '';
     final published = DateTime.tryParse(
@@ -53,7 +110,7 @@ class ReleaseUpdates {
     if (remote == null ||
         published == null ||
         latest['draft'] == true ||
-        latest['prerelease'] == true) {
+        (!previewUpdates && latest['prerelease'] == true)) {
       throw const FormatException('Invalid GitHub release');
     }
 
@@ -92,8 +149,9 @@ class ReleaseUpdates {
         changelog: (latest['body'] as String? ?? '').trim(),
         // Construct the exact project link instead of trusting arbitrary
         // links in a remote changelog.
-        url: Uri.https('github.com', '/Endlad2/LaLune/releases/tag/$tag'),
+        url: Uri.https('github.com', '/$releaseRepository/releases/tag/$tag'),
         publishedAt: published,
+        assets: _assets(latest, tag),
       ),
     );
   }

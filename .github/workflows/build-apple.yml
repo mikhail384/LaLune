@@ -2,7 +2,7 @@ name: Build Apple
 
 on:
   push:
-    branches: [main, rovs-integration-apple]
+    branches: [main, rovs-integration-apple, codex/in-app-updates]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/in-app-updates')
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
@@ -44,11 +44,11 @@ jobs:
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             TAG="pr-${{ github.event.pull_request.number }}"
-          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/codex/in-app-updates ]]; then
             STABLE="$(tr -d '\r\n' < STABLE)"
             [[ "$STABLE" =~ ^[0-9]+(\.[0-9]+)+$ ]]
             TAG="${STABLE}-$(git rev-parse --short=7 HEAD)"
-            if [[ "$STABLE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
+            if [[ "$GITHUB_REF" == refs/heads/main && "$STABLE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ &&
                   "$(git rev-parse -q --verify "refs/tags/${STABLE}^{commit}" || true)" == "$GITHUB_SHA" ]]; then
               TAG="$STABLE"
             fi
@@ -223,6 +223,9 @@ jobs:
           # --debug/--profile default to true, so they must be switched off
           # explicitly; project.yml only links Flutter/Release.
           FRAMEWORK_FLAGS=(--output=ios/Flutter --no-debug --no-profile --release "--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
+          if [[ "$GITHUB_REF" == refs/heads/codex/in-app-updates ]]; then
+            FRAMEWORK_FLAGS+=("--dart-define=LALUNE_RELEASE_REPOSITORY=$GITHUB_REPOSITORY" "--dart-define=LALUNE_PREVIEW_UPDATES=true")
+          fi
 
           if run_attempt flutter-frameworks-nocodesign \
                flutter build ios-framework "${FRAMEWORK_FLAGS[@]}" --no-codesign; then
@@ -542,7 +545,11 @@ jobs:
           set -euo pipefail
           flutter config --enable-macos-desktop
           flutter pub get
-          flutter build macos --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
+          defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
+          if [[ "$GITHUB_REF" == refs/heads/codex/in-app-updates ]]; then
+            defines+=("--dart-define=LALUNE_RELEASE_REPOSITORY=$GITHUB_REPOSITORY" "--dart-define=LALUNE_PREVIEW_UPDATES=true")
+          fi
+          flutter build macos --release "${defines[@]}"
 
       - name: Checkout ToTS
         uses: actions/checkout@v4
@@ -644,7 +651,7 @@ jobs:
   publish:
     name: Attach Apple builds to the release
     needs: [resolve-release, build-ios, build-desktop-macos]
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && !cancelled() && needs.resolve-release.result == 'success' && needs.build-ios.result == 'success' && needs.build-desktop-macos.result == 'success' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main' || (github.event_name == 'push' && github.ref == 'refs/heads/codex/in-app-updates')) && !cancelled() && needs.resolve-release.result == 'success' && needs.build-ios.result == 'success' && needs.build-desktop-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

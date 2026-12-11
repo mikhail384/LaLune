@@ -2,7 +2,7 @@ name: Build LaLune
 
 on:
   push:
-    branches: [main, release]
+    branches: [main, release, codex/in-app-updates]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -63,6 +63,7 @@ jobs:
     outputs:
       build_ref: ${{ steps.prepare.outputs.build_ref }}
       version: ${{ steps.prepare.outputs.version }}
+      android_enabled: ${{ steps.prepare.outputs.android_enabled }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +76,8 @@ jobs:
       - name: Stamp, commit and push manual version
         id: prepare
         shell: bash
+        env:
+          ANDROID_SIGNING_AVAILABLE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
         run: |
           set -euo pipefail
 
@@ -123,6 +126,12 @@ jobs:
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build_ref=$BUILD_REF" >> "$GITHUB_OUTPUT"
+          android_enabled=true
+          if [[ "$GITHUB_REF" == refs/heads/codex/in-app-updates && "$ANDROID_SIGNING_AVAILABLE" != true ]]; then
+            android_enabled=false
+            echo "::warning::Preview APK skipped because this repository has no Android signing secrets."
+          fi
+          echo "android_enabled=$android_enabled" >> "$GITHUB_OUTPUT"
           echo "All build jobs will use ref $BUILD_REF (version $VERSION)."
 
   # ============================================================
@@ -608,7 +617,7 @@ jobs:
     name: Android APK (universal, release-signed)
     # GitHub does not expose repository secrets to pull requests from forks.
     # All publishable builds (push/manual dispatch) and same-repository PRs are signed.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ needs.prepare-version.outputs.android_enabled == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: prepare-version
     runs-on: ubuntu-latest
     steps:
@@ -965,7 +974,12 @@ jobs:
         working-directory: Frontend
         env:
           LALUNE_RELEASE_TAG: ${{ needs.prepare-version.outputs.version }}
-        run: flutter build apk --release --dart-define="LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG"
+        run: |
+          defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
+          if [[ "$GITHUB_REF" == refs/heads/codex/in-app-updates ]]; then
+            defines+=("--dart-define=LALUNE_RELEASE_REPOSITORY=$GITHUB_REPOSITORY" "--dart-define=LALUNE_PREVIEW_UPDATES=true")
+          fi
+          flutter build apk --release "${defines[@]}"
 
       - name: Verify release APK contents and signature
         shell: bash
@@ -1209,7 +1223,7 @@ jobs:
   # ============================================================
   create-release:
     name: Create Release
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.build-android.result == 'success' || (github.ref == 'refs/heads/codex/in-app-updates' && needs.prepare-version.outputs.android_enabled == 'false')) }}
     needs:
       - prepare-version
       - build-desktop-linux
@@ -1246,6 +1260,7 @@ jobs:
           path: release/linux-arm64
 
       - uses: actions/download-artifact@v4
+        if: needs.build-android.result == 'success'
         with:
           name: Output-Android
           path: release/android
@@ -1275,6 +1290,8 @@ jobs:
 
       - name: Assemble and verify release files
         shell: bash
+        env:
+          ANDROID_RESULT: ${{ needs.build-android.result }}
         run: |
           set -euo pipefail
           mkdir -p release/assets
@@ -1296,7 +1313,6 @@ jobs:
           test "$(find release/assets -maxdepth 1 -name '*.rpm' | wc -l)" -eq 2
           cp release/linux/tots-client-x86_64-unknown-linux-gnu.tar.gz release/assets/
           cp release/windows/tots-client-x86_64-pc-windows-msvc.zip release/assets/
-          cp release/android/tots-android-multiabi.zip release/assets/
           cp release/openwrt/lalune-openwrt-backend release/assets/
           cp release/openwrt/lalune-openwrt-cores-aarch64.zip release/assets/
           cp release/openwrt-ramips/lalune-openwrt-backend-ramips release/assets/
@@ -1309,7 +1325,9 @@ jobs:
             cp "release/openwrt-multi/lalune-openwrt-backend-$abi" release/assets/
             cp "release/openwrt-multi/lalune-openwrt-cores-$abi.zip" release/assets/
           done
-          cp release/android/LaLune-Android.apk release/assets/
+          if [[ "$ANDROID_RESULT" == success ]]; then
+            cp release/android/LaLune-Android.apk release/android/tots-android-multiabi.zip release/assets/
+          fi
           cp release/token-fetcher/LaLuneTokenFetcher_Windows.zip release/assets/
           cp release/token-fetcher/LaLuneTokenFetcher_Linux.zip release/assets/
 
@@ -1353,6 +1371,7 @@ jobs:
             exit 1
           fi
           PRERELEASE=false
+          if [[ "$GITHUB_REF" == refs/heads/codex/in-app-updates ]]; then PRERELEASE=true; fi
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Publishing version: $VERSION (prerelease=$PRERELEASE)"
@@ -1362,7 +1381,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ needs.prepare-version.outputs.build_ref }}
           name: LaLune ${{ steps.version.outputs.tag }}
-          make_latest: true
+          make_latest: ${{ steps.version.outputs.prerelease == 'false' }}
           files: |
             release/assets/LaLune-Windows.zip
             release/assets/Backend-Windows.zip
@@ -1376,7 +1395,6 @@ jobs:
             release/assets/*.rpm
             release/assets/tots-client-x86_64-unknown-linux-gnu.tar.gz
             release/assets/tots-client-x86_64-pc-windows-msvc.zip
-            release/assets/tots-android-multiabi.zip
             release/assets/lalune-openwrt-backend
             release/assets/lalune-openwrt-cores-aarch64.zip
             release/assets/lalune-openwrt-backend-ramips
@@ -1397,9 +1415,10 @@ jobs:
             release/assets/lalune-openwrt-backend-mips
             release/assets/lalune-openwrt-cores-mips.zip
             release/assets/luci-app-lalune.tar.gz
-            release/assets/LaLune-Android.apk
             release/assets/LaLuneTokenFetcher_Windows.zip
             release/assets/LaLuneTokenFetcher_Linux.zip
+            ${{ needs.build-android.result == 'success' && 'release/assets/*Android.apk' || '' }}
+            ${{ needs.build-android.result == 'success' && 'release/assets/tots-android-multiabi.zip' || '' }}
           fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ steps.version.outputs.prerelease }}

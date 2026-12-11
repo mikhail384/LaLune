@@ -1,6 +1,6 @@
 name: lalune
 description: LaLune — native Flutter client for CSQTT VPN
-version: 1.1.6+1001006
+version: 1.1.7+1001007
 publish_to: 'none'
 
 environment:
@@ -13,6 +13,7 @@ dependencies:
 
   # HTTP
   http: ^1.2.2
+  crypto: ^3.0.6
   mobile_scanner: ^7.5.0
 
   # SSH installer for OpenWRT
@@ -77,6 +78,7 @@ flutter:
 
   # Сюда build.py копирует корневой Assets/.
   assets:
+    - updater/
     - auth/wb_chat_session.js
     - assets/themes/Default.zip
     - assets/themes/Christmas.zip
