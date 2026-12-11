@@ -46,7 +46,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.lalune.lalune"
+        applicationId = "com.lalune.lalune.test"
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
