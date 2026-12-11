@@ -18,6 +18,7 @@ http.Response _payload({
   String date = _date,
   String? name = 'Версия 1.0.1',
   String? body = 'Исправлена кнопка подключения',
+  List<Map<String, dynamic>> assets = const [],
 }) => http.Response.bytes(
   utf8.encode(
     jsonEncode({
@@ -26,6 +27,7 @@ http.Response _payload({
       'body': body,
       'published_at': date,
       'html_url': 'https://unrelated.example/',
+      'assets': assets,
     }),
   ),
   200,
@@ -90,6 +92,43 @@ void main() {
     await expectLater(
       ReleaseUpdates(client, installedTag: '1.0.0').check(),
       throwsStateError,
+    );
+  });
+
+  test('uses verified metadata and constructs the exact asset URL', () async {
+    final digest = 'a' * 64;
+    final client = MockClient(
+      (_) async => _payload(
+        assets: [
+          {
+            'name': 'LaLune-Android.apk',
+            'state': 'uploaded',
+            'size': 4096,
+            'digest': 'sha256:$digest',
+            'browser_download_url': 'https://unrelated.example/download',
+          },
+          {
+            'name': 'LaLune-Windows.zip',
+            'state': 'uploaded',
+            'size': 4096,
+            'digest': null,
+          },
+          {
+            'name': '../LaLune.apk',
+            'state': 'uploaded',
+            'size': 4096,
+            'digest': 'sha256:$digest',
+          },
+        ],
+      ),
+    );
+    final result = await ReleaseUpdates(client, installedTag: '1.0.0').check();
+    final asset = result.update!.assets.values.single;
+    expect(asset.sha256, digest);
+    expect(asset.size, 4096);
+    expect(
+      asset.url.toString(),
+      'https://github.com/Endlad2/LaLune/releases/download/$_tag/LaLune-Android.apk',
     );
   });
 

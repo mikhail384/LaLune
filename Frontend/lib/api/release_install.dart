@@ -56,10 +56,13 @@ class ReleaseInstall {
     void Function(String, double?) progress,
   ) async {
     final cache = await getTemporaryDirectory();
-    final work = await Directory(
-      '${cache.path}/lalune-updates',
-    ).create(recursive: true);
-    final dir = await work.createTemp('release-');
+    final work =
+        Platform.isAndroid
+            ? await Directory(
+              '${cache.path}/lalune-updates',
+            ).create(recursive: true)
+            : cache;
+    final dir = await work.createTemp('lalune-release-');
     final client =
         HttpClient()..connectionTimeout = const Duration(seconds: 20);
     var handedOff = false;
@@ -93,9 +96,11 @@ class ReleaseInstall {
             '/usr/bin/apt-get',
             'install',
             '-y',
+            '--reinstall',
           ] else ...[
             '/usr/bin/rpm',
             '-U',
+            '--replacepkgs',
           ],
           frontend.path,
         ]);
@@ -111,6 +116,7 @@ class ReleaseInstall {
           '',
           dir.path,
           'package',
+          '',
           '',
         ], mode: ProcessStartMode.detached);
         await _stopBackend();
@@ -204,6 +210,10 @@ class ReleaseInstall {
     final exe = File(Platform.resolvedExecutable);
     final target = Platform.isMacOS ? exe.parent.parent.parent : exe.parent;
     final parent = target.parent;
+    final home = Platform.environment[Platform.isWindows ? 'APPDATA' : 'HOME'];
+    if (backend != null && (home == null || home.isEmpty)) {
+      throw StateError('Не найдена папка данных LaLune');
+    }
     if (!Platform.isMacOS &&
         (target.path == parent.path ||
             !await Directory('${target.path}/data/flutter_assets').exists())) {
@@ -312,6 +322,10 @@ class ReleaseInstall {
         work.path,
         Platform.isMacOS ? 'macos' : 'portable',
         backendPath,
+        if (backend != null)
+          '$home/.la-lune/LaLuneManager${windows ? '.exe' : ''}'
+        else
+          '',
       ];
       await Process.start(
         windows

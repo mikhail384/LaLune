@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-param([int]$AppPid, [string]$Target, [string]$Payload, [string]$Executable, [string]$Work, [string]$Mode, [string]$Backend)
+param(
+    [int]$AppPid,
+    [string]$Target,
+    [string]$Payload,
+    [string]$Executable,
+    [string]$Work,
+    [string]$Mode,
+    [string]$Backend,
+    [string]$Manager
+)
 $ErrorActionPreference = 'Stop'
 $backup = "$Payload.previous"
 $merged = "$Payload.ready"
-$manager = Join-Path $env:APPDATA '.la-lune\LaLuneManager.exe'
 $managerBackup = "$manager.$AppPid.previous"
 $managerStaged = "$manager.$AppPid.pending"
 $managerInstalled = $false
@@ -20,7 +28,16 @@ try {
     try {
         Move-Item -LiteralPath $merged -Destination $Target
         if (Test-Path -LiteralPath $manager) {
-            Move-Item -LiteralPath $manager -Destination $managerBackup
+            # The backend can still be releasing its executable after /shutdown.
+            for ($attempt = 0; ; $attempt++) {
+                try {
+                    Move-Item -LiteralPath $manager -Destination $managerBackup
+                    break
+                } catch {
+                    if ($attempt -ge 24) { throw }
+                    Start-Sleep -Milliseconds 250
+                }
+            }
         }
         Move-Item -LiteralPath $managerStaged -Destination $manager
         $managerInstalled = $true

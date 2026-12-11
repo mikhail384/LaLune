@@ -8,7 +8,7 @@ executable=$4
 work=$5
 mode=$6
 backend=$7
-manager="$HOME/.la-lune/LaLuneManager"
+manager=$8
 manager_backup="$manager.$app_pid.previous"
 manager_staged="$manager.$app_pid.pending"
 manager_installed=false
@@ -58,7 +58,7 @@ if [[ "$mode" = portable ]]; then
     cp -a "$target/." "$merged/"
     cp -a --remove-destination "$payload/." "$merged/"
     payload=$merged
-    install -d "$HOME/.la-lune"
+    install -d "$(dirname "$manager")"
     install -m 755 "$backend" "$manager_staged"
 fi
 
