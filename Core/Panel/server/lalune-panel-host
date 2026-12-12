@@ -1,0 +1,107 @@
+#!/usr/bin/python3 -I
+"""Root helper for explicitly enabled host actions. Accepts only fixed operations."""
+
+import base64
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+
+ROOT = Path("/var/lib/lalune-panel")
+SCRIPTS = Path("/usr/local/libexec/lalune-panel")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+
+
+def run(*args, **options):
+    return subprocess.run(args, env=ENV, text=True, capture_output=True, check=True, **options).stdout
+
+
+def swap(size):
+    if size not in ("1", "2", "4", "8", "16"):
+        raise ValueError("Недопустимый объём подкачки")
+    if len(Path("/proc/swaps").read_text().splitlines()) > 1:
+        raise ValueError("Подкачка уже активна")
+    storage = ROOT / "system"
+    storage.mkdir(mode=0o700, exist_ok=True)
+    amount = int(size) * (1024 ** 3)
+    if shutil.disk_usage(storage).free < amount + 512 * 1024 ** 2:
+        raise ValueError("На диске недостаточно места для файла подкачки")
+    path = storage / "swapfile"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.posix_fallocate(fd, 0, amount)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        run("/usr/sbin/mkswap", str(path))
+        run("/usr/sbin/swapon", str(path))
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return {"ok": True, "gib": int(size)}
+
+
+def install(protocol, host):
+    if protocol not in ("rovs", "tots"):
+        raise ValueError("Автоустановка этого ядра недоступна")
+    host = str(ipaddress.IPv4Address(host))
+    variables = {
+        **ENV,
+        "ROVS_SSH_PORT": "22", "ROVS_PUBLIC_IP": host, "LALUNE_HOST": host,
+        "LALUNE_PANEL_PASSWORD": secrets.token_urlsafe(24),
+        "LALUNE_TUNNEL_PASSWORD": secrets.token_urlsafe(24),
+    }
+    result = subprocess.run(
+        ["/bin/bash", str(SCRIPTS / (protocol + "-server.sh"))],
+        env=variables, stdin=subprocess.DEVNULL, capture_output=True,
+        text=True, timeout=840, check=False,
+    )
+    if result.returncode:
+        raise ValueError("Установщик ядра завершился с ошибкой; проверь системный журнал")
+    info = {"ok": True, "protocol": protocol}
+    for line in result.stdout.splitlines():
+        parts = line.split("|")
+        if len(parts) == 3 and parts[0] == "LALUNE_RESULT" and parts[2].isdigit():
+            info["panel"] = f"https://{host}:{int(parts[2])}"
+        elif len(parts) == 4 and parts[0] == "LALUNE_PANEL":
+            info["login"], info["password"], path = [base64.b64decode(item).decode() for item in parts[1:]]
+            if path:
+                info["panel_path"] = "/" + path.lstrip("/")
+    return info
+
+
+def logs():
+    output = run(
+        "/usr/bin/journalctl", "--no-pager", "-n", "500", "-o", "short-iso",
+        "-u", "lalune-panel.service", "-u", "rovs.service",
+        "-u", "rovs25.service", "-u", "tots-server.service", timeout=6,
+    )
+    blocked = ("LALUNE_PANEL|", "ROVS_WEB_PASS", "Authorization:", "PANEL_TOKEN")
+    return {"text": "\n".join(line for line in output.splitlines() if not any(key in line for key in blocked))}
+
+
+def main(arguments):
+    match arguments:
+        case ["logs"]:
+            return logs()
+        case ["swap", size]:
+            return swap(size)
+        case ["install", protocol, host]:
+            return install(protocol, host)
+        case _:
+            raise ValueError("Неизвестная операция")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps(main(sys.argv[1:]), ensure_ascii=False))
+    except ValueError as error:
+        sys.exit(str(error))
+    except (OSError, subprocess.SubprocessError):
+        sys.exit("Операция VPS завершилась ошибкой")
