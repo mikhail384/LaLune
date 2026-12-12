@@ -70,7 +70,8 @@ CONF
     cert="/etc/letsencrypt/live/$cert_name"
   fi
   cert_name="${cert##*/}"
-  local password bearer
+  local password bearer route_id
+  route_id=$(openssl rand -hex 16)
   if [ ! -s /etc/lalune-panel/admin.password ]; then
     openssl rand -hex 20 > /etc/lalune-panel/admin.password
   fi
@@ -93,6 +94,7 @@ server {
     auth_basic_user_file /etc/lalune-panel.htpasswd;
     client_max_body_size 1m;
     add_header Strict-Transport-Security "max-age=86400" always;
+    add_header X-LaLune-Route "$route_id" always;
     location / {
         proxy_set_header Authorization "Bearer $bearer";
         proxy_pass http://127.0.0.1:8080;
@@ -107,6 +109,35 @@ CONF
   } > "$nginx_file"
   chmod 600 "$nginx_file"
   if ! apply_nginx; then restore_nginx; return 1; fi
+  check_panel_route() {
+    local headers="$work/route.headers" attempt
+    for attempt in 1 2 3 4 5; do
+      if curl --silent --max-time 5 --dump-header "$headers" --output /dev/null "$@" "$url/" &&
+         tr -d '\r' < "$headers" | grep -qiFx "x-lalune-route: $route_id" &&
+         tr -d '\r' < "$headers" | grep -qiFx 'www-authenticate: Basic realm="LaLune Panel"'; then
+        return 0
+      fi
+      [ "$attempt" -eq 5 ] || sleep 1
+    done
+    return 1
+  }
+  if ! check_panel_route --resolve "$name:443:127.0.0.1"; then
+    restore_nginx
+    echo 'Локальный HTTPS-маршрут занят другим сайтом. Проверь server_name и listen в Nginx.'
+    return 1
+  fi
+  if ! check_panel_route; then
+    restore_nginx
+    echo 'По публичному адресу открывается другой сайт или нет доступа к панели. Проверь DNS и HTTPS-маршрут в Nginx или внешнем прокси.'
+    return 1
+  fi
+  if ! printf 'user = "%s"\n' "admin:$password" | curl --config - --silent --show-error --fail --max-time 10 \
+       --resolve "$name:443:127.0.0.1" "$url/api/groups" |
+       python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin)["groups"], list)'; then
+    restore_nginx
+    echo 'Панель не подтвердила авторизацию или API недоступен.'
+    return 1
+  fi
   printf 'LALUNE_CERT_NAME=%s\n' "$cert_name" > "$state"
   chmod 0600 "$state"
   cat >/etc/systemd/system/lalune-certbot-renew.service <<'UNIT'
@@ -135,8 +166,6 @@ UNIT
   sed -i '/^PANEL_PUBLIC_URL=/d' /etc/lalune-panel/server.env
   printf 'PANEL_PUBLIC_URL=%s\n' "$url" >> /etc/lalune-panel/server.env
   systemctl restart lalune-panel.service
-  printf 'user = "%s"\n' "admin:$password" | curl --config - --silent --show-error --fail --max-time 10 --retry 5 --retry-connrefused \
-       --resolve "$name:443:127.0.0.1" "$url/health" >/dev/null
   printf 'LALUNE_PANEL|%s|%s|%s\n' "$(printf admin | base64 -w0)" \
          "$(printf '%s' "$password" | base64 -w0)" "$(printf '%s' "$url" | base64 -w0)"
 }
