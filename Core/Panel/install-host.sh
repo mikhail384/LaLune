@@ -10,7 +10,7 @@ web="$dir/build/web"
 test -f "$dir/../../Frontend/updater/rovs-server.sh" || test -f "$dir/cores/rovs-server.sh"
 cores="$dir/cores"
 [ -d "$cores" ] || cores="$dir/../../Frontend/updater"
-for cmd in python3 sudo visudo openssl; do command -v "$cmd" >/dev/null || { echo "Установи $cmd." >&2; exit 1; }; done
+for cmd in python3 sudo visudo openssl curl; do command -v "$cmd" >/dev/null || { echo "Установи $cmd." >&2; exit 1; }; done
 app=/opt/lalune-panel
 install -d -m 755 "$app" "$app/web" /usr/local/libexec/lalune-panel
 install -d -m 755 /var/lib/lalune-panel
@@ -74,3 +74,6 @@ if [ -f /etc/nginx/conf.d/lalune-panel.conf ] && grep -q '^PANEL_PUBLIC_URL=http
   fi
 fi
 echo 'Токен входа хранится в /etc/lalune-panel/server.env'
+if [ "${1:-}" != "--defer-cores" ]; then
+  bash "$dir/install-cores.sh" "${1:-}"
+fi

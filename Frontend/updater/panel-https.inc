@@ -2,6 +2,19 @@ configure_https() {
   local name="$LALUNE_PANEL_NAME" acme=/var/www/lalune-acme
   local nginx_file=/etc/nginx/conf.d/lalune-panel.conf state=/etc/lalune-panel/https.env
   local url="https://$name" cert cert_name candidate
+  if grep -Fxq "PANEL_PUBLIC_URL=$url" /etc/lalune-panel/server.env; then
+    local existing_password
+    existing_password=$(cat /etc/lalune-panel/admin.password)
+    if ! printf 'user = "admin:%s"\n' "$existing_password" | curl --config - -fsS --max-time 10 \
+         --resolve "$name:443:127.0.0.1" "$url/api/groups" |
+         python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin)["groups"], list)'; then
+      echo 'Существующий HTTPS-маршрут LaLune не отвечает. Проверь прокси для этого адреса.'
+      return 1
+    fi
+    printf 'LALUNE_PANEL|%s|%s|%s\n' "$(printf admin | base64 -w0)" \
+      "$(printf '%s' "$existing_password" | base64 -w0)" "$(printf '%s' "$url" | base64 -w0)"
+    return 0
+  fi
   local -a identity verify
   if [ "$LALUNE_PANEL_TLS" = ip ]; then
     identity=(--preferred-profile shortlived --ip-address "$name")

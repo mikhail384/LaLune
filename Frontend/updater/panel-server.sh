@@ -21,7 +21,7 @@ tar -xzf "$work/panel.tar.gz" -C "$work"
 mode=install
 [ ! -f /etc/lalune-panel/server.env ] || mode=update
 echo 'LALUNE_PROGRESS|65|Настраиваем службу панели…'
-bash "$work/LaLune-Panel/install-host.sh"
+bash "$work/LaLune-Panel/install-host.sh" --defer-cores
 echo 'LALUNE_PROGRESS|90|Проверяем ответ панели…'
 LALUNE_PANEL_PORT=$(sed -n 's/^PANEL_PORT=//p' /etc/lalune-panel/server.env)
 LALUNE_PANEL_PORT=${LALUNE_PANEL_PORT:-8080}
@@ -33,5 +33,9 @@ else
   token=$(sed -n 's/^PANEL_TOKEN=//p' /etc/lalune-panel/server.env)
   [ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }
   printf 'LALUNE_PANEL||%s|\n' "$(printf '%s' "$token" | base64 -w0)"
+fi
+echo 'LALUNE_PROGRESS|99|Запускаем установку ядер…'
+if ! bash "$work/LaLune-Panel/install-cores.sh" "$LALUNE_HOST"; then
+  echo 'Панель запущена, но очередь установки ядер не удалось запустить. Проверь журнал.'
 fi
 printf 'LALUNE_RESULT|%s|%s\n' "$mode" "$LALUNE_PANEL_PORT"
