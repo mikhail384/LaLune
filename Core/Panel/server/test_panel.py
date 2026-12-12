@@ -34,6 +34,17 @@ class PanelTests(unittest.TestCase):
             self.handler.json_body()
         self.assertEqual(error.exception.status, 415)
 
+    def test_core_batch_continues_after_failed_core(self):
+        host = self.handler.server.host
+        items = [{"protocol": name, "state": "queued"} for name in panel.INSTALLABLE_CORES]
+        host.core_job = {"state": "running", "items": items}
+        with patch.object(host, "action", side_effect=[{"ok": True}, ValueError("занят порт"), {"ok": True}]) as action:
+            host._install_cores(items, "192.0.2.1")
+        self.assertEqual([call.args[1] for call in action.call_args_list], ["rovs", "tots", "mrtt"])
+        result = host.core_status()
+        self.assertEqual(result["state"], "done")
+        self.assertEqual([item["state"] for item in result["items"]], ["done", "error", "done"])
+
     def test_metrics_are_sampled(self):
         status, metrics = self.api("/api/metrics", "GET")
         self.assertEqual(status, 200)

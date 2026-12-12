@@ -15,15 +15,18 @@ flock -n 9 || { echo 'Панель уже устанавливается.'; exit
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 echo 'LALUNE_PROGRESS|30|Скачиваем LaLune Panel…'
-curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-4/LaLune-Panel-vps-preview-4.tar.gz' -o "$work/panel.tar.gz"
-printf '%s  %s\n' 'dc13b195f837530138b53012b4272898601e8eb194236ebc2589ea13b91cafb0' "$work/panel.tar.gz" | sha256sum -c
+curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-8/LaLune-Panel-vps-preview-8.tar.gz' -o "$work/panel.tar.gz"
+printf '%s  %s\n' '61133f2f89fc734a8ed073eefbe58bcbdbf83d74114ee6015ecb67a0457af89f' "$work/panel.tar.gz" | sha256sum -c
 tar -xzf "$work/panel.tar.gz" -C "$work"
 mode=install
 [ ! -f /etc/lalune-panel/server.env ] || mode=update
 echo 'LALUNE_PROGRESS|65|Настраиваем службу панели…'
-bash "$work/LaLune-Panel/install-host.sh"
+bash "$work/LaLune-Panel/install-host.sh" --defer-cores
 echo 'LALUNE_PROGRESS|90|Проверяем ответ панели…'
-curl -fsS --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:8080/health >/dev/null
+LALUNE_PANEL_PORT=$(sed -n 's/^PANEL_PORT=//p' /etc/lalune-panel/server.env)
+LALUNE_PANEL_PORT=${LALUNE_PANEL_PORT:-8080}
+curl -fsS --retry 5 --retry-connrefused --max-time 5 "http://127.0.0.1:$LALUNE_PANEL_PORT/health" |
+  python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status": "ok"}'
 if [ -n "${LALUNE_PANEL_NAME:-}" ]; then
   configure_https
 else
@@ -31,4 +34,8 @@ else
   [ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }
   printf 'LALUNE_PANEL||%s|\n' "$(printf '%s' "$token" | base64 -w0)"
 fi
-printf 'LALUNE_RESULT|%s|8080\n' "$mode"
+echo 'LALUNE_PROGRESS|99|Запускаем установку ядер…'
+if ! bash "$work/LaLune-Panel/install-cores.sh" "$LALUNE_HOST"; then
+  echo 'Панель запущена, но очередь установки ядер не удалось запустить. Проверь журнал.'
+fi
+printf 'LALUNE_RESULT|%s|%s\n' "$mode" "$LALUNE_PANEL_PORT"

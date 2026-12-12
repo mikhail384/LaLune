@@ -22,6 +22,7 @@ class HostInfo:
         self.lock = threading.Lock()
         self.previous = None
         self.messages = deque(maxlen=500)
+        self.core_job = None
         self.admin = os.getenv("PANEL_HOST_CONTROL") == "1"
 
     def metrics(self):
@@ -73,6 +74,41 @@ class HostInfo:
                 pass
         with self.lock:
             return "\n".join(self.messages)
+
+    def core_status(self):
+        with self.lock:
+            if self.core_job is None:
+                return {"state": "idle", "items": []}
+            return {**self.core_job, "items": [dict(item) for item in self.core_job["items"]]}
+
+    def start_cores(self, protocols, host):
+        if not self.admin:
+            raise ValueError("Требуется установка панели на Linux через systemd")
+        with self.lock:
+            if self.core_job and self.core_job["state"] == "running":
+                raise ValueError("Установка ядер уже запущена")
+            items = [{"protocol": protocol, "state": "queued"} for protocol in protocols]
+            self.core_job = {"state": "running", "items": items}
+        threading.Thread(target=self._install_cores, args=(items, host), daemon=True).start()
+
+    def _install_cores(self, items, host):
+        for item in items:
+            protocol = item["protocol"]
+            with self.lock:
+                item["state"] = "running"
+            self.log(f"Установка ядра {protocol}")
+            try:
+                result = self.action("install", protocol.lower(), host)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                with self.lock:
+                    item.update(state="error", error=str(error))
+                self.log(f"Не удалось установить {protocol}")
+            else:
+                with self.lock:
+                    item.update(state="done", result=result)
+                self.log(f"Ядро {protocol} запущено")
+        with self.lock:
+            self.core_job["state"] = "done"
 
     def action(self, *args):
         if not self.admin:

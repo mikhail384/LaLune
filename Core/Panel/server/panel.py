@@ -14,6 +14,7 @@ import re
 import secrets
 import sqlite3
 import ssl
+import socket
 import threading
 import urllib.error
 import urllib.parse as url
@@ -23,6 +24,7 @@ from http import HTTPStatus as HTTP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from host_info import HostInfo
 
+INSTALLABLE_CORES = ("RoVS", "ToTS", "MRTT")
 PROTOCOLS = ("RoVS", "CSQTTR", "ToTS", "Jorey")
 FIELDS = {
     "RoVS": ("url", "token", "host", "port", "hashes", "caPem"),
@@ -472,16 +474,29 @@ class Handler(BaseHTTPRequestHandler):
                 return HTTP.OK, self.server.host.action("swap", str(size))
             except (ValueError, OSError) as error:
                 bad(str(error))
+        if path == "/api/host/install" and method == "GET":
+            return HTTP.OK, self.server.host.core_status()
         if path == "/api/host/install" and method == "POST":
             body = self.json_body()
             protocol = body.get("protocol")
-            if protocol not in ("RoVS", "ToTS"):
+            if protocol != "all" and protocol not in INSTALLABLE_CORES:
                 bad("Для этого ядра штатная автоматическая установка пока недоступна")
+            host = body.get("host")
             try:
-                host = str(ipaddress.IPv4Address(body.get("host", "")))
-                return HTTP.OK, self.server.host.action("install", protocol.lower(), host)
-            except (ValueError, OSError) as error:
+                if not host:
+                    name = url.urlsplit(self.server.public_url).hostname
+                    if not name:
+                        raise ValueError()
+                    host = socket.gethostbyname(name)
+                host = str(ipaddress.IPv4Address(host))
+            except (ValueError, OSError, TypeError):
+                bad("Не удалось определить IPv4 VPS. Укажите адрес вручную.")
+            protocols = INSTALLABLE_CORES if protocol == "all" else (protocol,)
+            try:
+                self.server.host.start_cores(protocols, host)
+            except ValueError as error:
                 bad(str(error))
+            return HTTP.ACCEPTED, self.server.host.core_status()
         if path == "/api/configs" and method == "GET":
             rows = db.execute("""SELECT configs.*, traffic_quotas.bytes AS quota_bytes,
                 traffic_quotas.reached AS quota_reached FROM configs
@@ -608,7 +623,7 @@ if __name__ == "__main__":
     token = os.environ.get("PANEL_TOKEN", "")
     if len(token) < 24:
         raise SystemExit("PANEL_TOKEN must be at least 24 characters")
-    server = create_server((os.environ.get("PANEL_BIND", "0.0.0.0"), 8080), os.environ.get("PANEL_DATABASE", "/data/panel.sqlite3"),
+    server = create_server((os.environ.get("PANEL_BIND", "0.0.0.0"), int(os.environ.get("PANEL_PORT", "8080"))), os.environ.get("PANEL_DATABASE", "/data/panel.sqlite3"),
                            os.environ.get("PANEL_WEB", "/app/web"), token, os.environ.get("PANEL_PUBLIC_URL", ""))
     start_quota_monitor(server)
     server.serve_forever()
