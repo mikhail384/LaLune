@@ -18,8 +18,17 @@ Future<void> chooseServerForInstall(
   SshServerProtocol protocol, {
   WidgetRef? ref,
 }) async {
+  String? panelDomain;
+  if (protocol == SshServerProtocol.panel) {
+    final address = await showPointDialog<String>(
+      context: context,
+      builder: (_) => const _PanelAddressDialog(),
+    );
+    if (address == null || !context.mounted) return;
+    if (address.isNotEmpty) panelDomain = address;
+  }
   if (!supportsSavedServers) {
-    await showServerSshDialog(context, protocol);
+    await showServerSshDialog(context, protocol, panelDomain: panelDomain);
     return;
   }
   if (protocol == SshServerProtocol.panel && ref != null) {
@@ -41,6 +50,7 @@ Future<void> chooseServerForInstall(
         login: target['sshUser'] as String,
         access: target['sshAccess'] as Map<String, dynamic>,
         autoStart: true,
+        panelDomain: panelDomain,
       );
       return;
     }
@@ -116,6 +126,7 @@ Future<void> chooseServerForInstall(
     port: selected['port'] as int? ?? 22,
     login: selected['sshUser'] as String? ?? 'root',
     access: selected['sshAccess'] as Map<String, dynamic>?,
+    panelDomain: panelDomain,
     autoStart:
         protocol == SshServerProtocol.panel && selected['sshAccess'] != null,
   );
@@ -129,6 +140,7 @@ Future<void> showServerSshDialog(
   String login = 'root',
   Map<String, dynamic>? access,
   bool autoStart = false,
+  String? panelDomain,
 }) async {
   await showPointDialog<void>(
     context: context,
@@ -141,6 +153,7 @@ Future<void> showServerSshDialog(
           login: login,
           access: access,
           autoStart: autoStart,
+          panelDomain: panelDomain,
         ),
   );
 }
@@ -153,6 +166,7 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
     required this.login,
     required this.access,
     required this.autoStart,
+    required this.panelDomain,
   });
 
   final SshServerProtocol protocol;
@@ -161,6 +175,7 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
   final String login;
   final Map<String, dynamic>? access;
   final bool autoStart;
+  final String? panelDomain;
 
   @override
   ConsumerState<_ServerSshDialog> createState() => _ServerSshDialogState();
@@ -315,6 +330,7 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
           privateKey: key,
           passphrase: passphrase?.isEmpty == true ? null : passphrase,
           sudoPassword: sudo,
+          panelDomain: widget.panelDomain,
           verifyHost: _verifyHost,
           onProgress: progress,
         ),
@@ -552,4 +568,82 @@ class ServerInstallResultDetails extends StatelessWidget {
       ].join('\n'),
     );
   }
+}
+
+class _PanelAddressDialog extends StatefulWidget {
+  const _PanelAddressDialog();
+
+  @override
+  State<_PanelAddressDialog> createState() => _PanelAddressDialogState();
+}
+
+class _PanelAddressDialogState extends State<_PanelAddressDialog> {
+  final _domain = TextEditingController();
+  bool _useDomain = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _domain.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final domain = _domain.text.trim().toLowerCase();
+    if (_useDomain && !validPanelDomain(domain)) {
+      setState(() => _error = 'Введи домен, например panel.example.com');
+      return;
+    }
+    Navigator.pop(context, _useDomain ? domain : '');
+  }
+
+  @override
+  Widget build(BuildContext context) => GlassAlertDialog(
+    title: const Text('Адрес LaLune Panel'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<bool>(
+          initialValue: _useDomain,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Сертификат Let’s Encrypt',
+          ),
+          items: const [
+            DropdownMenuItem(value: false, child: Text('Для IPv4 сервера')),
+            DropdownMenuItem(value: true, child: Text('Для домена')),
+          ],
+          onChanged:
+              (value) => setState(() {
+                _useDomain = value ?? false;
+                _error = null;
+              }),
+        ),
+        const SizedBox(height: 12),
+        if (_useDomain)
+          TextField(
+            controller: _domain,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: InputDecoration(labelText: 'Домен', errorText: _error),
+            onSubmitted: (_) => _submit(),
+          ),
+        const SizedBox(height: 8),
+        Text(
+          _useDomain
+              ? 'Направь домен на VPS и открой TCP-порты 80 и 443.'
+              : 'Для IPv4 нужен публичный адрес VPS и доступные TCP-порты 80 и 443.',
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Отмена'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Продолжить')),
+    ],
+  );
 }

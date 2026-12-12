@@ -15,8 +15,8 @@ flock -n 9 || { echo 'Панель уже устанавливается.'; exit
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 echo 'LALUNE_PROGRESS|30|Скачиваем LaLune Panel…'
-curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-3/LaLune-Panel-vps-preview-3.tar.gz' -o "$work/panel.tar.gz"
-printf '%s  %s\n' 'e73150063d7424831c4396a6e110910414e40e3f23253bc7e51538690cae0cfd' "$work/panel.tar.gz" | sha256sum -c
+curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-4/LaLune-Panel-vps-preview-4.tar.gz' -o "$work/panel.tar.gz"
+printf '%s  %s\n' 'dc13b195f837530138b53012b4272898601e8eb194236ebc2589ea13b91cafb0' "$work/panel.tar.gz" | sha256sum -c
 tar -xzf "$work/panel.tar.gz" -C "$work"
 mode=install
 [ ! -f /etc/lalune-panel/server.env ] || mode=update
@@ -24,7 +24,11 @@ echo 'LALUNE_PROGRESS|65|Настраиваем службу панели…'
 bash "$work/LaLune-Panel/install-host.sh"
 echo 'LALUNE_PROGRESS|90|Проверяем ответ панели…'
 curl -fsS --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:8080/health >/dev/null
-token=$(sed -n 's/^PANEL_TOKEN=//p' /etc/lalune-panel/server.env)
-[ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }
-printf 'LALUNE_PANEL||%s|\n' "$(printf '%s' "$token" | base64 -w0)"
+if [ -n "${LALUNE_PANEL_NAME:-}" ]; then
+  configure_https
+else
+  token=$(sed -n 's/^PANEL_TOKEN=//p' /etc/lalune-panel/server.env)
+  [ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }
+  printf 'LALUNE_PANEL||%s|\n' "$(printf '%s' "$token" | base64 -w0)"
+fi
 printf 'LALUNE_RESULT|%s|8080\n' "$mode"
