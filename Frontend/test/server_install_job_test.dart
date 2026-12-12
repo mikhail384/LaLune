@@ -43,6 +43,7 @@ void main() {
         updated: false,
       ),
       server: server,
+      sshAccess: () => {'fingerprint': 'SHA256:test-only', 'password': 'ssh-fixture'},
     );
     await job.run(
       (_) async => (
@@ -58,6 +59,8 @@ void main() {
     expect(saved['panelUser'], 'operator');
     expect(saved['password'], 'fixture');
     expect(saved['port'], 2222);
+    expect(saved['sshAccess']['fingerprint'], 'SHA256:test-only');
+    expect(saved['sshAccess']['password'], 'ssh-fixture');
   });
 
   test('keeps progress and history outside the installation dialog', () async {

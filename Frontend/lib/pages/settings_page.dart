@@ -51,6 +51,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  bool _panelTab = false;
   Settings _s = Settings();
   ConfigItem? _selectedConfig;
   bool _loading = true;
@@ -490,7 +491,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       configsProvider.select((state) => state.selected != null),
     );
     final items = <WidgetBuilder>[
-      (_) => Consumer(builder: (context, ref, _) {
+      (_) => SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('Основные')),
+          ButtonSegment(value: true, label: Text('Панель')),
+        ],
+        selected: {_panelTab},
+        onSelectionChanged: (selection) => setState(() => _panelTab = selection.single),
+      ),
+      (_) => const SizedBox(height: 18),
+      if (_panelTab)
+        (_) => Consumer(builder: (context, ref, _) {
         final job = ref.watch(serverInstallJobProvider);
         return GlassCard(
           child: Column(
@@ -499,7 +510,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               OutlinedButton.icon(
                 onPressed: job.running ? null : () => showServerInstallDialog(context),
                 icon: const Icon(Icons.dns_outlined),
-                label: const Text('Установить сервер'),
+                label: const Text('Установить на сервер'),
               ),
               if (job.status.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -518,8 +529,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         );
       }),
-      (_) => const SizedBox(height: 18),
-      if (!hasConfig) ...[
+      if (!_panelTab && !hasConfig) ...[
         (_) => _sectionTitle('Аккаунт ВКонтакте'),
         (_) => GlassCard(
               child: vk.hasToken
@@ -529,7 +539,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         (_) => const SizedBox(height: 18),
         (_) => _sectionTitle('Аккаунт ВБ Чата'),
         (_) => GlassCard(child: WbChatSessionActions(forRouter: isOpenWrt)),
-      ] else ...[
+      ] else if (!_panelTab) ...[
         (_) => _sectionTitle('Основные настройки'),
         (_) => GlassCard(child: _buildMainBlock(isOpenWrt: isOpenWrt)),
         (_) => const SizedBox(height: 18),
@@ -580,7 +590,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     // backdrop blur without changing the glass effect on individual cards.
     return BackdropGroup(
       child: ListView.builder(
-        key: PageStorageKey(hasConfig ? 'settings-page' : 'account-settings'),
+        key: PageStorageKey(_panelTab ? 'server-panel' : hasConfig ? 'settings-page' : 'account-settings'),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         itemCount: items.length,
         itemBuilder: (context, index) => Center(
