@@ -2,6 +2,7 @@
 """Root helper for explicitly enabled host actions. Accepts only fixed operations."""
 
 import base64
+import fcntl
 import ipaddress
 import json
 import os
@@ -47,7 +48,7 @@ def swap(size):
 
 
 def install(protocol, host):
-    if protocol not in ("rovs", "tots"):
+    if protocol not in ("rovs", "tots", "mrtt"):
         raise ValueError("Автоустановка этого ядра недоступна")
     host = str(ipaddress.IPv4Address(host))
     variables = {
@@ -56,18 +57,37 @@ def install(protocol, host):
         "LALUNE_PANEL_PASSWORD": secrets.token_urlsafe(24),
         "LALUNE_TUNNEL_PASSWORD": secrets.token_urlsafe(24),
     }
-    result = subprocess.run(
-        ["/bin/bash", str(SCRIPTS / (protocol + "-server.sh"))],
-        env=variables, stdin=subprocess.DEVNULL, capture_output=True,
-        text=True, timeout=840, check=False,
-    )
+    with (ROOT / "system" / "core-install.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("Другое ядро уже устанавливается") from error
+        result = subprocess.run(
+            ["/bin/bash", str(SCRIPTS / (protocol + "-server.sh"))],
+            env=variables, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=840, check=False,
+        )
     if result.returncode:
+        if protocol == "mrtt":
+            messages = (
+                "MRTT доступен для AMD64 и ARM64.",
+                "MRTT уже установлен отдельной службой. Сохраняем её и её конфигурацию.",
+                "У управляемого MRTT отсутствует файл учётных данных.",
+                "Не найден свободный порт для MRTT",
+                "MRTT не подтвердил запуск локального API.",
+            )
+            for message in messages:
+                if message in result.stderr.splitlines():
+                    raise ValueError(message)
         raise ValueError("Установщик ядра завершился с ошибкой; проверь системный журнал")
     info = {"ok": True, "protocol": protocol}
     for line in result.stdout.splitlines():
         parts = line.split("|")
         if len(parts) == 3 and parts[0] == "LALUNE_RESULT" and parts[2].isdigit():
             info["panel"] = f"https://{host}:{int(parts[2])}"
+        elif len(parts) == 3 and parts[0] == "LALUNE_CONNECT" and protocol == "mrtt":
+            info["address"] = f"{host}:{int(parts[1])}"
+            info["connection_password"] = base64.b64decode(parts[2]).decode().strip()
         elif len(parts) == 4 and parts[0] == "LALUNE_PANEL":
             info["login"], info["password"], path = [base64.b64decode(item).decode() for item in parts[1:]]
             if path:
@@ -79,7 +99,7 @@ def logs():
     output = run(
         "/usr/bin/journalctl", "--no-pager", "-n", "500", "-o", "short-iso",
         "-u", "lalune-panel.service", "-u", "rovs.service",
-        "-u", "rovs25.service", "-u", "tots-server.service", timeout=6,
+        "-u", "rovs25.service", "-u", "tots-server.service", "-u", "lalune-mrtt.service", timeout=6,
     )
     blocked = ("LALUNE_PANEL|", "ROVS_WEB_PASS", "Authorization:", "PANEL_TOKEN")
     return {"text": "\n".join(line for line in output.splitlines() if not any(key in line for key in blocked))}

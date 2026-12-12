@@ -2,7 +2,15 @@
 set -euo pipefail
 umask 077
 [ "$(id -u)" -eq 0 ] || { echo 'Запусти установщик через sudo.' >&2; exit 1; }
-gateway=$(command -v ttyd) || { echo 'Установи пакет ttyd.' >&2; exit 1; }
+ssh_port=${1:-22}
+[[ "$ssh_port" =~ ^[0-9]{1,5}$ ]] && (( 10#$ssh_port >= 1 && 10#$ssh_port <= 65535 ))
+ssh_port=$((10#$ssh_port))
+if ! command -v ttyd >/dev/null; then
+  command -v apt-get >/dev/null || { echo 'Установи пакет ttyd.' >&2; exit 1; }
+  apt-get -o DPkg::Lock::Timeout=60 update
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y ttyd
+fi
+gateway=$(command -v ttyd)
 test -x /usr/bin/ssh
 test -f /etc/lalune-panel/server.env
 case "$gateway" in
@@ -14,10 +22,12 @@ id "$account" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/
 known=/etc/lalune-terminal-hosts
 temporary=$(mktemp)
 trap 'rm -f -- "$temporary"' EXIT
+authority=127.0.0.1
+[ "$ssh_port" -eq 22 ] || authority="[127.0.0.1]:$ssh_port"
 for key in /etc/ssh/ssh_host_*_key.pub; do
   [ -r "$key" ] || continue
   read -r algo data _ < "$key"
-  printf '127.0.0.1 %s %s\n' "$algo" "$data" >> "$temporary"
+  printf '%s %s %s\n' "$authority" "$algo" "$data" >> "$temporary"
 done
 test -s "$temporary"
 install -m 644 "$temporary" "$known"
@@ -29,7 +39,7 @@ After=network-online.target
 [Service]
 User=$account
 WorkingDirectory=/tmp
-ExecStart=$gateway -i 127.0.0.1 -p 7681 -m 4 -W /usr/bin/ssh -tt -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known root@127.0.0.1
+ExecStart=$gateway -i 127.0.0.1 -p 7681 -b /terminal -m 4 -W -O /usr/bin/ssh -tt -p $ssh_port -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known root@127.0.0.1
 NoNewPrivileges=true
 Restart=on-failure
 
@@ -39,4 +49,42 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now lalune-terminal.service
 systemctl is-active --quiet lalune-terminal.service
-echo 'SSH-терминал запущен на 127.0.0.1:7681. Требуется закрытый HTTPS reverse proxy с авторизацией.'
+echo 'Терминал готов на внутреннем адресе 127.0.0.1:7681/terminal/.'
+
+if [ "${2:-}" = "--existing-nginx" ]; then
+  settings=/etc/lalune-panel/server.env
+  route=/etc/nginx/conf.d/lalune-panel.conf
+  origin=$(sed -n 's/^PANEL_PUBLIC_URL=//p' "$settings")
+  [[ "$origin" =~ ^https://[A-Za-z0-9.-]+$ ]]
+  grep -qE '^[[:space:]]*auth_basic "LaLune Panel";' "$route"
+  if ! grep -qF 'location ^~ /terminal/' "$route"; then
+    test "$(grep -cF '    location ^~ /config/ {' "$route")" -eq 1
+    backup=$(mktemp -d /etc/lalune-panel/terminal-backup.XXXXXX)
+    cp -a "$route" "$backup/route.conf"
+    python3 - "$route" <<'PY'
+from pathlib import Path
+import sys
+file = Path(sys.argv[1])
+config = file.read_text()
+proxy = '''    location ^~ /terminal/ {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 3600s;
+        proxy_pass http://127.0.0.1:7681;
+    }
+'''
+file.write_text(config.replace("    location ^~ /config/ {", proxy + "    location ^~ /config/ {", 1))
+PY
+    if ! nginx -t || ! systemctl reload nginx; then
+      cp -a "$backup/route.conf" "$route"
+      systemctl reload nginx || true
+      exit 1
+    fi
+  fi
+  sed -i '/^PANEL_TERMINAL_URL=/d' "$settings"
+  printf 'PANEL_TERMINAL_URL=%s/terminal/\n' "$origin" >> "$settings"
+  systemctl restart lalune-panel.service
+fi

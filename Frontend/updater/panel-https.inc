@@ -70,6 +70,11 @@ CONF
     cert="/etc/letsencrypt/live/$cert_name"
   fi
   cert_name="${cert##*/}"
+  if ! bash "$work/LaLune-Panel/install-terminal.sh" "$ROVS_SSH_PORT"; then
+    restore_nginx
+    echo 'Не удалось запустить встроенный терминал.'
+    return 1
+  fi
   local password bearer route_id
   route_id=$(openssl rand -hex 16)
   if [ ! -s /etc/lalune-panel/admin.password ]; then
@@ -97,12 +102,21 @@ server {
     add_header X-LaLune-Route "$route_id" always;
     location / {
         proxy_set_header Authorization "Bearer $bearer";
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://127.0.0.1:$LALUNE_PANEL_PORT;
+    }
+    location ^~ /terminal/ {
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Authorization "";
+        proxy_read_timeout 3600s;
+        proxy_pass http://127.0.0.1:7681;
     }
     location ^~ /config/ {
         auth_basic off;
         proxy_set_header Authorization "";
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://127.0.0.1:$LALUNE_PANEL_PORT;
     }
 }
 CONF
@@ -163,8 +177,8 @@ UNIT
   chmod 755 /etc/letsencrypt/renewal-hooks/deploy/lalune-nginx
   systemctl daemon-reload
   systemctl enable --now lalune-certbot-renew.timer
-  sed -i '/^PANEL_PUBLIC_URL=/d' /etc/lalune-panel/server.env
-  printf 'PANEL_PUBLIC_URL=%s\n' "$url" >> /etc/lalune-panel/server.env
+  sed -i '/^PANEL_PUBLIC_URL=/d; /^PANEL_TERMINAL_URL=/d' /etc/lalune-panel/server.env
+  printf 'PANEL_PUBLIC_URL=%s\nPANEL_TERMINAL_URL=%s/terminal/\n' "$url" "$url" >> /etc/lalune-panel/server.env
   systemctl restart lalune-panel.service
   printf 'LALUNE_PANEL|%s|%s|%s\n' "$(printf admin | base64 -w0)" \
          "$(printf '%s' "$password" | base64 -w0)" "$(printf '%s' "$url" | base64 -w0)"

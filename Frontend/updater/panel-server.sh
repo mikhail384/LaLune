@@ -23,7 +23,10 @@ mode=install
 echo 'LALUNE_PROGRESS|65|Настраиваем службу панели…'
 bash "$work/LaLune-Panel/install-host.sh"
 echo 'LALUNE_PROGRESS|90|Проверяем ответ панели…'
-curl -fsS --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:8080/health >/dev/null
+LALUNE_PANEL_PORT=$(sed -n 's/^PANEL_PORT=//p' /etc/lalune-panel/server.env)
+LALUNE_PANEL_PORT=${LALUNE_PANEL_PORT:-8080}
+curl -fsS --retry 5 --retry-connrefused --max-time 5 "http://127.0.0.1:$LALUNE_PANEL_PORT/health" |
+  python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status": "ok"}'
 if [ -n "${LALUNE_PANEL_NAME:-}" ]; then
   configure_https
 else
@@ -31,4 +34,4 @@ else
   [ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }
   printf 'LALUNE_PANEL||%s|\n' "$(printf '%s' "$token" | base64 -w0)"
 fi
-printf 'LALUNE_RESULT|%s|8080\n' "$mode"
+printf 'LALUNE_RESULT|%s|%s\n' "$mode" "$LALUNE_PANEL_PORT"

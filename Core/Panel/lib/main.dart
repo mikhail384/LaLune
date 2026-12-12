@@ -40,10 +40,12 @@ const fields = <String, Map<String, String>>{
   },
 };
 
+const installableCores = ['RoVS', 'ToTS', 'MRTT'];
+
 const externalCores = {
   'CSQTT 2.1.9 / 2.5': 'https://github.com/mikhail384/csqtt-prerelise',
   'WDTToR / WDTT': 'https://github.com/Endlad2/qWDTT',
-  'MRTT / MDTT': 'https://github.com/Endlad2/MRTT',
+  'MDTT': 'https://github.com/Endlad2/MRTT',
 };
 
 void main() => runApp(
@@ -108,6 +110,7 @@ class _PanelState extends State<Panel> {
   Record settings = {};
   Record metrics = {};
   Record online = {};
+  Record coreJob = {};
   List<Record> presets = [];
   String logText = '';
   String terminalUrl = '';
@@ -187,7 +190,7 @@ class _PanelState extends State<Panel> {
   Future<void> poll() async {
     if (session == null ||
         polling ||
-        (tab != 0 && tab != 1 && tab != 3 && tab != 4))
+        (tab != 0 && tab != 1 && tab != 2 && tab != 3 && tab != 4))
       return;
     polling = true;
     final selected = tab;
@@ -195,6 +198,7 @@ class _PanelState extends State<Panel> {
       final result = await api(switch (selected) {
         0 => 'metrics',
         1 => 'online',
+        2 => 'host/install',
         3 => 'logs',
         _ => 'terminal',
       });
@@ -202,6 +206,7 @@ class _PanelState extends State<Panel> {
       setState(() {
         if (selected == 0) metrics = result;
         if (selected == 1) online = (result['active'] as Record?) ?? {};
+        if (selected == 2) coreJob = result;
         if (selected == 3) logText = result['text'] as String? ?? '';
         if (selected == 4) terminalUrl = result['url'] as String? ?? '';
       });
@@ -544,9 +549,12 @@ class _PanelState extends State<Panel> {
     final value = await showDialog<Record>(
       context: context,
       builder:
-          (_) => EditForm('Установить или обновить $protocol', const {
-            'host': 'Публичный IPv4 VPS',
-          }),
+          (_) => EditForm(
+            protocol == 'all'
+                ? 'Установить все доступные ядра'
+                : 'Установить $protocol',
+            const {'host': 'Публичный IPv4 VPS (если нужно задать вручную)'},
+          ),
     );
     if (value == null || !mounted) return;
     await run(() async {
@@ -555,30 +563,44 @@ class _PanelState extends State<Panel> {
         method: 'POST',
         body: {'protocol': protocol, ...value},
       );
-      if (mounted)
-        await showDialog<void>(
-          context: context,
-          builder:
-              (context) => AlertDialog(
-                title: Text('$protocol запущен'),
-                content: SelectableText(
-                  [
-                    if (result['panel'] != null)
-                      '${result['panel']}${result['panel_path'] ?? ''}',
-                    if (result['login'] != null) 'Логин: ${result['login']}',
-                    if (result['password'] != null)
-                      'Пароль: ${result['password']}',
-                  ].join('\n'),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Закрыть'),
-                  ),
-                ],
-              ),
-        );
+      if (mounted) setState(() => coreJob = result);
     });
+  }
+
+  Widget coreProgress() {
+    final items = List<Record>.from(coreJob['items'] as List? ?? const []);
+    return Card(
+      child: Column(
+        children: [
+          for (final item in items)
+            ListTile(
+              title: Text(item['protocol'] as String),
+              subtitle: SelectableText(
+                [
+                  switch (item['state']) {
+                    'done' => 'Ядро запущено',
+                    'error' => item['error'] as String,
+                    'running' => 'Установка…',
+                    _ => 'В очереди',
+                  },
+                  if (item['result'] case final Record result) ...[
+                    if (result['address'] case final String address) address,
+                    if (result['connection_password']
+                        case final String password)
+                      'Пароль подключения: $password',
+                    if (result['panel'] case final String address)
+                      '$address${result['panel_path'] ?? ''}',
+                    if (result['login'] case final String login)
+                      'Логин: $login',
+                    if (result['password'] case final String password)
+                      'Пароль панели: $password',
+                  ],
+                ].join('\n'),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget logs() => Column(
@@ -615,41 +637,38 @@ class _PanelState extends State<Panel> {
     ],
   );
 
-  Widget terminal() => Column(
-    children: [
-      Card(
+  Widget terminal() {
+    if (terminalUrl.isEmpty) {
+      return const Card(
         child: ListTile(
-          leading: const Icon(Icons.terminal),
-          title: const Text('Терминал VPS по SSH'),
-          subtitle: const Text(
-            'Открой системный терминал и подключись как root.',
-          ),
-          trailing: IconButton(
-            tooltip: 'Скопировать команду SSH',
-            icon: const Icon(Icons.copy),
-            onPressed:
-                () => copy(
-                  'ssh root@${Uri.base.host.contains(':') ? '[${Uri.base.host}]' : Uri.base.host}',
-                ),
-          ),
+          leading: Icon(Icons.terminal),
+          title: Text('Терминал VPS'),
+          subtitle: Text('Встроенный терминал пока не настроен на сервере.'),
         ),
-      ),
-      if (terminalUrl.isNotEmpty)
+      );
+    }
+    final uri = Uri.base.resolve(terminalUrl);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Введи учётные данные root в окне терминала.'),
+        const SizedBox(height: 12),
         SizedBox(
           height: 520,
           child: HtmlElementView.fromTagName(
-            key: ValueKey(terminalUrl),
+            key: ValueKey(uri.toString()),
             tagName: 'iframe',
             onElementCreated: (element) {
               final frame = element as web.HTMLIFrameElement;
-              frame.src = terminalUrl;
-              frame.title = 'SSH-терминал VPS';
+              frame.src = uri.toString();
+              frame.title = 'Терминал VPS';
               frame.style.border = '0';
             },
           ),
         ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget about() {
     const goal =
@@ -788,13 +807,26 @@ class _PanelState extends State<Panel> {
                   Wrap(
                     spacing: 8,
                     children: [
-                      for (final protocol in ['RoVS', 'ToTS'])
-                        FilledButton(
-                          onPressed: busy ? null : () => installCore(protocol),
+                      FilledButton.icon(
+                        onPressed:
+                            busy || coreJob['state'] == 'running'
+                                ? null
+                                : () => installCore('all'),
+                        icon: const Icon(Icons.download),
+                        label: const Text('Установить все доступные ядра'),
+                      ),
+                      for (final protocol in installableCores)
+                        OutlinedButton(
+                          onPressed:
+                              busy || coreJob['state'] == 'running'
+                                  ? null
+                                  : () => installCore(protocol),
                           child: Text('Установить $protocol'),
                         ),
                     ],
                   ),
+                if ((coreJob['items'] as List?)?.isNotEmpty == true)
+                  coreProgress(),
                 ...fields.keys.map(
                   (protocol) => Card(
                     child: ListTile(

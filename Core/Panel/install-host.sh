@@ -18,9 +18,17 @@ install -d -m 700 /var/lib/lalune-panel/system /etc/lalune-panel
 id lalune-panel >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin lalune-panel
 install -d -m 700 -o lalune-panel -g "$(id -gn lalune-panel)" /var/lib/lalune-panel/data
 install -m 755 "$dir/server/lalune-panel-host" /usr/local/libexec/lalune-panel-host
-for name in rovs tots; do
+for name in rovs tots mrtt; do
   install -m 644 "$cores/$name-server.sh" "/usr/local/libexec/lalune-panel/$name-server.sh"
 done
+# Keep the port of deployments migrated before PANEL_PORT was supported.
+envfile=/etc/lalune-panel/server.env
+if [ -f "$envfile" ] && [ -f "$app/panel.py" ] && ! grep -q '^PANEL_PORT=' "$envfile"; then
+  previous_port=$(sed -nE 's/.*create_server\(\(os.environ.get\("PANEL_BIND", "[^"]+"\), ([0-9]+)\).*/\1/p' "$app/panel.py")
+  if [[ "$previous_port" =~ ^[0-9]{1,5}$ ]] && (( previous_port > 0 && previous_port <= 65535 )); then
+    printf 'PANEL_PORT=%s\n' "$previous_port" >> "$envfile"
+  fi
+fi
 install -m 644 "$dir/server/panel.py" "$dir/server/host_info.py" "$app/"
 cp -a "$web/." "$app/web/"
 chmod -R a+rX "$app/web"
@@ -57,5 +65,12 @@ systemctl daemon-reload
 systemctl enable lalune-panel.service
 systemctl restart lalune-panel.service
 systemctl is-active --quiet lalune-panel.service
-echo 'LaLune Panel: http://127.0.0.1:8080'
+port=$(sed -n 's/^PANEL_PORT=//p' "$envfile")
+echo "LaLune Panel: http://127.0.0.1:${port:-8080}"
+if [ -f /etc/nginx/conf.d/lalune-panel.conf ] && grep -q '^PANEL_PUBLIC_URL=https://' "$envfile"; then
+  ssh_port=$(/usr/sbin/sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }') || ssh_port=22
+  if ! bash "$dir/install-terminal.sh" "${ssh_port:-22}" --existing-nginx; then
+    echo 'Панель обновлена. Встроенный терминал не удалось подключить к HTTPS.' >&2
+  fi
+fi
 echo 'Токен входа хранится в /etc/lalune-panel/server.env'
