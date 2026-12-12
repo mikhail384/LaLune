@@ -22,6 +22,24 @@ const _totsCommand = r'''(
   if [ "$(id -u)" -eq 0 ]; then bash "$f"; else sudo bash "$f"; fi
 )''';
 
+const _freeTurnCommand = r'''(
+  set -eu
+  f=$(mktemp)
+  trap 'rm -f -- "$f"' EXIT
+  curl -fsSL --proto '=https' 'https://raw.githubusercontent.com/Endlad2/free-turn-proxy/465486ba96c4c2ff93443682ec900510b2e0ff9e/scripts/install.sh' -o "$f"
+  printf '%s  %s\n' '91fcea2aa5558d019431da31aa1f32baa0ffb943600529810e073ffa22f83100' "$f" | sha256sum -c
+  if [ "$(id -u)" -eq 0 ]; then bash "$f"; else sudo bash "$f"; fi
+)''';
+
+const _swgPanelCommand = r'''(
+  set -eu
+  f=$(mktemp)
+  trap 'rm -f -- "$f"' EXIT
+  curl -fsSL --proto '=https' 'https://raw.githubusercontent.com/Endlad2/swg-panel/1f80fe6ebeed4102ef7d2f0bc3cb19fad09fb7f1/bootstrap.sh' -o "$f"
+  printf '%s  %s\n' '165f71c1379e07fdddbece9e0b5ae3d3b68503be85508932f2785c1d1203108f' "$f" | sha256sum -c
+  if [ "$(id -u)" -eq 0 ]; then bash "$f"; else sudo bash "$f"; fi
+)''';
+
 enum _Protocol {
   csqtt(
     'CSQTT 2.5 / 2.1.9',
@@ -52,6 +70,11 @@ enum _Protocol {
     'Для сервера используй инструкции оригинального WDTT. WDTToR подключается к этому серверу.',
     'amurcanov/proxy-turn-vk-android',
   ),
+  qwdtt(
+    'qWDTT',
+    'Добавь VPS на вкладке «Серверы» в приложении qWDTT и запусти установку.',
+    'Endlad2/qWDTT',
+  ),
   mrtt(
     'MRTT',
     'Открой раздел развёртывания сервера в приложении MRTT и укажи SSH-доступ к VPS.',
@@ -61,6 +84,26 @@ enum _Protocol {
     'MDTT',
     'Для серверной привязки TURN через MDTT используй развёртывание из приложения MRTT.',
     'Endlad2/MRTT',
+  ),
+  freeTurn(
+    'FreeTurn',
+    'Запусти установщик на VPS и выбери параметры сервера. '
+        'Развёртывание также доступно в Android-приложении FreeTurn.',
+    'Endlad2/free-turn-proxy/blob/465486ba96c4c2ff93443682ec900510b2e0ff9e/docs/deploy.md',
+    _freeTurnCommand,
+  ),
+  swgPanel(
+    'swgPanel',
+    'Установка панели управления на Linux VPS. В меню установщика выбери '
+        'роль сервера и способ установки. Панель управляет несколькими протоколами.',
+    'Endlad2/swg-panel#quick-start',
+    _swgPanelCommand,
+  ),
+  paperFlux(
+    'PaperFlux',
+    'Для приложения PaperFlux Android нужен сервер PaperFlux с протоколом '
+        'Session. Ссылка на сервер и инструкция подключения есть в проекте.',
+    'Endlad2/PaperFluxAndroid',
   );
 
   const _Protocol(this.label, this.instructions, this.project, [this.command]);
