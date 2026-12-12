@@ -27,6 +27,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify VPS installer downloads without executing them
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in Frontend/updater/{rovs,tots}-server.sh; do
+            bash -n "$script"
+            (
+              work=$(mktemp -d)
+              trap 'rm -f -- "$work/install.sh"; rmdir -- "$work"' EXIT
+              block=$(awk '/^curl |^test -s .*install[.]sh|^printf .*sha256sum/' "$script")
+              test "$(printf '%s\n' "$block" | wc -l)" -eq 3
+              export work
+              bash -e -c "$block"
+            )
+          done
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -360,7 +376,7 @@ jobs:
       - name: Build Android APK (release, signed)
         working-directory: Frontend
         env:
-          LALUNE_RELEASE_TAG: 1.1.11-4691b65
+          LALUNE_RELEASE_TAG: 1.1.12-656dffe
         run: |
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
           if [[ "$GITHUB_REF" == refs/heads/codex/sign-lalune1-1b3ffd4 ]]; then
@@ -410,7 +426,7 @@ jobs:
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/lalune-apk-badging.txt"
           sed -n '1p' "$RUNNER_TEMP/lalune-apk-badging.txt"
-          grep -F "package: name='com.lalune.lalune.test' versionCode='1001011' versionName='1.1.11'" "$RUNNER_TEMP/lalune-apk-badging.txt"
+          grep -F "package: name='com.lalune.lalune.test' versionCode='1001012' versionName='1.1.12'" "$RUNNER_TEMP/lalune-apk-badging.txt"
 
       - name: Remove temporary Android signing material
         if: always()
