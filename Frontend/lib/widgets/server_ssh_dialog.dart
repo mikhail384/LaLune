@@ -5,8 +5,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/server_ssh_install.dart';
+import '../state/server_install_job.dart';
 import 'glass_dialog.dart';
 import 'point_dialog.dart';
 
@@ -21,16 +23,16 @@ Future<void> showServerSshDialog(
   );
 }
 
-class _ServerSshDialog extends StatefulWidget {
+class _ServerSshDialog extends ConsumerStatefulWidget {
   const _ServerSshDialog({required this.protocol});
 
   final SshServerProtocol protocol;
 
   @override
-  State<_ServerSshDialog> createState() => _ServerSshDialogState();
+  ConsumerState<_ServerSshDialog> createState() => _ServerSshDialogState();
 }
 
-class _ServerSshDialogState extends State<_ServerSshDialog> {
+class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
   final _form = GlobalKey<FormState>();
   final _host = TextEditingController();
   final _port = TextEditingController(text: '22');
@@ -42,7 +44,7 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
   String? _keyName;
   bool _useKey = false;
   bool _busy = false;
-  String? _status;
+  bool _verified = false;
   String? _error;
   ServerInstallResult? _result;
 
@@ -89,7 +91,8 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
 
   Future<bool> _verifyHost(String algorithm, String fingerprint) async {
     if (!mounted) return false;
-    return await showPointDialog<bool>(
+    final accepted =
+        await showPointDialog<bool>(
           context: context,
           builder:
               (context) => GlassAlertDialog(
@@ -111,6 +114,8 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
               ),
         ) ??
         false;
+    if (mounted && accepted) setState(() => _verified = true);
+    return accepted;
   }
 
   Future<void> _install() async {
@@ -121,24 +126,26 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
     }
     setState(() {
       _busy = true;
+      _verified = false;
       _error = null;
     });
     try {
-      final result = await installServerOverSsh(
-        protocol: widget.protocol,
-        host: _host.text.trim(),
-        port: int.parse(_port.text.trim()),
-        username: _login.text.trim(),
-        password: _password.text,
-        privateKey: _useKey ? _key : null,
-        passphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
-        sudoPassword: _sudo.text,
-        verifyHost: _verifyHost,
-        onProgress: (message) {
-          if (mounted) setState(() => _status = message);
-        },
+      final job = ref.read(serverInstallJobProvider.notifier);
+      final result = await job.run(
+        (progress) => installServerOverSsh(
+          protocol: widget.protocol,
+          host: _host.text.trim(),
+          port: int.parse(_port.text.trim()),
+          username: _login.text.trim(),
+          password: _password.text,
+          privateKey: _useKey ? _key : null,
+          passphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
+          sudoPassword: _sudo.text,
+          verifyHost: _verifyHost,
+          onProgress: progress,
+        ),
       );
-      if (mounted) {
+      if (mounted && result != null) {
         _password.clear();
         _passphrase.clear();
         _sudo.clear();
@@ -146,20 +153,8 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
           _key = null;
           _result = result;
         });
-      }
-    } on FormatException {
-      if (mounted) {
-        setState(() => _error = 'Проверь формат SSH-ключа и его пароль.');
-      }
-    } on StateError catch (error) {
-      if (mounted) setState(() => _error = error.message);
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () =>
-              _error =
-                  'SSH-подключение или установка прервались. Проверь адрес, доступ и ключ сервера.',
-        );
+      } else if (mounted) {
+        setState(() => _error = ref.read(serverInstallJobProvider).error);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -189,8 +184,9 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
   @override
   Widget build(BuildContext context) {
     final result = _result;
+    final job = ref.watch(serverInstallJobProvider);
     return PopScope(
-      canPop: !_busy,
+      canPop: !_busy || _verified,
       child: GlassAlertDialog(
         scrollable: true,
         title: Text(
@@ -200,12 +196,7 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
         ),
         content:
             result != null
-                ? SelectableText(
-                  result.panel == null
-                      ? 'ToTS установлен. Служба запущена.'
-                      : 'RoVS установлен.\nПанель: ${result.panel}\nЛогин: admin\n'
-                          'Пароль панели: ${result.password}\nПароль подключения: ${result.tunnelPassword}',
-                )
+                ? ServerInstallResultDetails(result: result)
                 : Form(
                   key: _form,
                   child: Column(
@@ -287,8 +278,10 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
                                     ? 'Пароль должен быть в одной строке'
                                     : null,
                       ),
-                      if (_busy) const LinearProgressIndicator(),
-                      if (_status case final status?) Text(status),
+                      if (_busy) ...[
+                        LinearProgressIndicator(value: job.percent / 100),
+                        Text('${job.percent}% · ${job.status}'),
+                      ],
                       if (_error case final error?)
                         Text(
                           error,
@@ -301,8 +294,9 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
                 ),
         actions: [
           TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context),
-            child: const Text('Закрыть'),
+            onPressed:
+                _busy && !_verified ? null : () => Navigator.pop(context),
+            child: Text(_busy ? 'Свернуть' : 'Закрыть'),
           ),
           if (result == null)
             FilledButton(
@@ -311,6 +305,30 @@ class _ServerSshDialogState extends State<_ServerSshDialog> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class ServerInstallResultDetails extends StatelessWidget {
+  const ServerInstallResultDetails({super.key, required this.result});
+
+  final ServerInstallResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectableText(
+      [
+        result.updated
+            ? 'Сервер обновлён. Конфигурация и порты сохранены.'
+            : 'Сервер установлен. Служба запущена.',
+        if (result.panel case final panel?) 'Панель: $panel',
+        if (result.password case final password?) ...[
+          'Логин: admin',
+          'Пароль панели: $password',
+        ],
+        if (result.tunnelPassword case final password?)
+          'Пароль подключения: $password',
+      ].join('\n'),
     );
   }
 }

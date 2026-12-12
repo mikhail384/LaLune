@@ -3,14 +3,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/services.dart';
 
 enum SshServerProtocol { rovs, tots }
 
 typedef ServerInstallResult =
-    ({String? panel, String? password, String? tunnelPassword});
+    ({String? panel, String? password, String? tunnelPassword, bool updated});
 
 Future<ServerInstallResult> installServerOverSsh({
   required SshServerProtocol protocol,
@@ -23,7 +23,7 @@ Future<ServerInstallResult> installServerOverSsh({
   required String sudoPassword,
   required Future<bool> Function(String algorithm, String fingerprint)
   verifyHost,
-  required void Function(String) onProgress,
+  required void Function(String, int?) onProgress,
 }) async {
   if (InternetAddress.tryParse(host)?.type != InternetAddressType.IPv4 ||
       port < 1 ||
@@ -33,7 +33,7 @@ Future<ServerInstallResult> installServerOverSsh({
   }
   final keys =
       privateKey == null ? null : SSHKeyPair.fromPem(privateKey, passphrase);
-  onProgress('Подключение по SSH…');
+  onProgress('Подключение по SSH…', 3);
   final socket = await SSHSocket.connect(
     host,
     port,
@@ -68,20 +68,32 @@ Future<ServerInstallResult> installServerOverSsh({
             : sudoPassword.isEmpty
             ? 'sudo -n bash -s'
             : "sudo -S -p '' bash -s";
-    final script = switch (protocol) {
-      SshServerProtocol.rovs => _rovs(
-        host,
-        port,
-        panelPassword,
-        tunnelPassword,
-      ),
-      SshServerProtocol.tots => _tots(host),
-    };
+    final asset = (await rootBundle.loadString(
+      'updater/${protocol.name}-server.sh',
+    )).replaceAll('\r\n', '\n');
+    final script = '''
+main() {
+export ROVS_SSH_PORT=$port ROVS_PUBLIC_IP=$host LALUNE_HOST=$host
+export LALUNE_PANEL_PASSWORD=$panelPassword LALUNE_TUNNEL_PASSWORD=$tunnelPassword
+$asset
+}
+main </dev/null
+''';
     final session = await client
         .execute(command)
         .timeout(const Duration(seconds: 15));
     final tail = <String>[];
+    int? panelPort;
+    var updated = false;
+    var confirmed = false;
     void receive(String line) {
+      final parts = line.trim().split('|');
+      if (parts.length == 3 && parts.first == 'LALUNE_RESULT') {
+        updated = parts[1] == 'update';
+        panelPort = int.tryParse(parts[2]);
+        confirmed = true;
+        return;
+      }
       final clean =
           line
               .replaceAll(RegExp(r'\x1b\[[0-?]*[ -/]*[@-~]'), '')
@@ -91,7 +103,17 @@ Future<ServerInstallResult> installServerOverSsh({
       if (clean.isEmpty) return;
       tail.add(clean.length > 240 ? clean.substring(0, 240) : clean);
       if (tail.length > 4) tail.removeAt(0);
-      onProgress(tail.last);
+      if (parts.length >= 3 &&
+          (parts.first == 'LALUNE_PROGRESS' ||
+              parts.first == 'ROVS_PROGRESS')) {
+        final value = double.tryParse(parts[1]);
+        if (value != null && value.isFinite) {
+          final percent = parts.first == 'ROVS_PROGRESS' ? value * 100 : value;
+          onProgress(parts.skip(2).join('|'), percent.round().clamp(0, 99));
+          return;
+        }
+      }
+      onProgress(tail.last, null);
     }
 
     final output = Future.wait([
@@ -115,16 +137,20 @@ Future<ServerInstallResult> installServerOverSsh({
     } finally {
       session.close();
     }
-    if (session.exitCode != 0) {
+    if (session.exitCode != 0 || !confirmed) {
       throw StateError(
         tail.isEmpty ? 'Установщик завершился с ошибкой SSH.' : tail.join('\n'),
       );
     }
     return (
-      panel: protocol == SshServerProtocol.rovs ? 'https://$host:46002' : null,
-      password: protocol == SshServerProtocol.rovs ? panelPassword : null,
+      panel: panelPort == null ? null : 'https://$host:$panelPort',
+      password:
+          protocol == SshServerProtocol.rovs && !updated ? panelPassword : null,
       tunnelPassword:
-          protocol == SshServerProtocol.rovs ? tunnelPassword : null,
+          protocol == SshServerProtocol.rovs && !updated
+              ? tunnelPassword
+              : null,
+      updated: updated,
     );
   } finally {
     client.close();
@@ -135,64 +161,3 @@ String _randomPassword() {
   final random = Random.secure();
   return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
 }
-
-String _rovs(String host, int port, String panel, String tunnel) =>
-    _wrap('''export ROVS_SSH_PORT=$port ROVS_PUBLIC_IP=$host
-export ROVS_RELEASE_TAG=2026.12.11.16.18.31
-${r'''
-if [ -e /etc/rovs ] || [ -e /usr/local/bin/rovs ] || systemctl cat rovs.service >/dev/null 2>&1; then
-  echo 'RoVS уже установлен. Выберите новый VPS для первой установки.' >&2
-  exit 1
-fi
-'''}
-${_download('https://raw.githubusercontent.com/Endlad2/RoVS/986359de826a7164ffc826657c4eadbd7f59ba36/app/src/main/assets/deploy.sh', '4b85577e6c9e6a2c9e698f48c78cc7bd6517dd4158df98b0234e56f11c28aade')}
-${r'''
-export LALUNE_ROVS_WORK="$work"
-sed -i 's|/tmp/\.rovs-upload-|\$LALUNE_ROVS_WORK/rovs-upload-|g' "$work/install.sh"
-'''}
-printf '%s\\n' 'ROVS_WEB_USER=admin' 'ROVS_WEB_PASS=$panel' 'ROVS_PUBLIC_IP=$host' > "\$work/rovs-upload-web.env"
-printf '%s\\n' '{"main_password":"$tunnel"}' > "\$work/rovs-upload-overrides.json"
-bash "\$work/install.sh" install
-systemctl is-active --quiet rovs.service
-''');
-
-String _tots(String host) => _wrap('''
-${r'''
-if [ "$(uname -m)" != x86_64 ]; then
-  echo 'Для этой установки ToTS нужен Linux x64.' >&2
-  exit 1
-fi
-if [ -e /etc/tots/server.env ] || systemctl cat tots-server.service >/dev/null 2>&1; then
-  echo 'ToTS уже установлен. Выберите новый VPS для первой установки.' >&2
-  exit 1
-fi
-'''}
-${_download('https://raw.githubusercontent.com/Endlad2/ToTS/07b57604b55b12fa04376f37eb1df2a05f2a3562/scripts/install-server.sh', _totsDigest)}
-bash "\$work/install.sh"
-sed -i 's/^TOTS_PUBLIC_HOST=.*/TOTS_PUBLIC_HOST=$host/' /etc/tots/server.env
-grep -Fxq 'TOTS_PUBLIC_HOST=$host' /etc/tots/server.env
-systemctl restart tots-server.service
-systemctl is-active --quiet tots-server.service
-''');
-
-String _download(String url, String digest) => '''
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 '$url' -o "\$work/install.sh"
-printf '%s  %s\\n' '$digest' "\$work/install.sh" | sha256sum -c
-''';
-
-String _wrap(String body) => '''
-${r'''
-main() {
-set -eu
-umask 077
-command -v systemctl >/dev/null
-work="$(mktemp -d)"
-trap 'rm -f -- "$work/install.sh" "$work/rovs-upload-server" "$work/rovs-upload-web.env" "$work/rovs-upload-overrides.json"; rmdir -- "$work" 2>/dev/null || true' EXIT
-'''}
-$body
-}
-main </dev/null
-''';
-
-const _totsDigest =
-    'ae613dccf06eab7ad4be73da5ede1c78325466091bc0f81b343f321e64d83703';

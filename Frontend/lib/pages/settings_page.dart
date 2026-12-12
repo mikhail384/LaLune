@@ -32,6 +32,8 @@ import '../widgets/glass_card.dart';
 import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
 import '../widgets/server_install_dialog.dart';
+import '../widgets/server_ssh_dialog.dart';
+import '../state/server_install_job.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
@@ -486,16 +488,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       configsProvider.select((state) => state.selected != null),
     );
     final items = <WidgetBuilder>[
-      (_) => GlassCard(
-        child: SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: () => showServerInstallDialog(context),
-            icon: const Icon(Icons.dns_outlined),
-            label: const Text('Установить сервер'),
+      (_) => Consumer(builder: (context, ref, _) {
+        final job = ref.watch(serverInstallJobProvider);
+        return GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OutlinedButton.icon(
+                onPressed: job.running ? null : () => showServerInstallDialog(context),
+                icon: const Icon(Icons.dns_outlined),
+                label: const Text('Установить сервер'),
+              ),
+              if (job.status.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('${job.percent}% · ${job.status}'),
+              ],
+              if (job.running) LinearProgressIndicator(value: job.percent / 100),
+              if (job.result case final result?) ServerInstallResultDetails(result: result),
+              if (job.error case final error?) Text(error),
+            ],
           ),
-        ),
-      ),
+        );
+      }),
       (_) => const SizedBox(height: 18),
       if (!hasConfig) ...[
         (_) => _sectionTitle('Аккаунт ВКонтакте'),
