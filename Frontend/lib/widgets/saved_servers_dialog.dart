@@ -71,7 +71,6 @@ class _ServerTile extends StatefulWidget {
 
 class _ServerTileState extends State<_ServerTile> {
   bool _reveal = false;
-  bool _opening = false;
 
   @override
   Widget build(BuildContext context) {
@@ -85,33 +84,9 @@ class _ServerTileState extends State<_ServerTile> {
         if (!open && _reveal) setState(() => _reveal = false);
       },
       children: [
-        if (label == SshServerProtocol.panel.label)
-          TextButton.icon(
-            onPressed:
-                _opening
-                    ? null
-                    : () async {
-                      setState(() => _opening = true);
-                      try {
-                        await openPanelOverSsh(server);
-                      } catch (error) {
-                        if (context.mounted) {
-                          final message =
-                              error is StateError
-                                  ? error.message
-                                  : 'Не удалось открыть панель. Проверь SSH-доступ и проброс портов на VPS.';
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text(message)));
-                        }
-                      } finally {
-                        if (mounted) setState(() => _opening = false);
-                      }
-                    },
-            icon: const Icon(Icons.open_in_new),
-            label: Text(_opening ? 'Подключение…' : 'Открыть панель по SSH'),
-          ),
-        if (panel != null && panel.scheme == 'https' && panel.host == host) ...[
+        if (panel != null &&
+            panel.scheme == 'https' &&
+            (panel.host == host || label == SshServerProtocol.panel.label)) ...[
           SelectableText(panel.toString()),
           TextButton.icon(
             onPressed: () async {
@@ -150,23 +125,24 @@ class _ServerTileState extends State<_ServerTile> {
           if (server['tunnelPassword'] case final String password)
             SelectableText('Пароль подключения: $password'),
         ],
-        OutlinedButton(
-          onPressed:
-              widget.running
-                  ? null
-                  : () => showServerSshDialog(
-                    context,
-                    label == SshServerProtocol.panel.label
-                        ? SshServerProtocol.panel
-                        : label == 'RoVS'
-                        ? SshServerProtocol.rovs
-                        : SshServerProtocol.tots,
-                    host: host,
-                    port: server['port'] as int,
-                    login: server['sshUser'] as String,
-                  ),
-          child: const Text('Настроить SSH-доступ'),
-        ),
+        if (label != SshServerProtocol.panel.label)
+          OutlinedButton(
+            onPressed:
+                widget.running
+                    ? null
+                    : () => showServerSshDialog(
+                      context,
+                      label == SshServerProtocol.panel.label
+                          ? SshServerProtocol.panel
+                          : label == 'RoVS'
+                          ? SshServerProtocol.rovs
+                          : SshServerProtocol.tots,
+                      host: host,
+                      port: server['port'] as int,
+                      login: server['sshUser'] as String,
+                    ),
+            child: const Text('Настроить SSH-доступ'),
+          ),
       ],
     );
   }

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 enum SshServerProtocol {
   rovs('RoVS'),
@@ -17,6 +15,12 @@ enum SshServerProtocol {
   const SshServerProtocol(this.label);
   final String label;
 }
+
+bool validPanelDomain(String domain) =>
+    domain.length <= 253 &&
+    RegExp(
+      r'^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$',
+    ).hasMatch(domain);
 
 typedef ServerInstallResult =
     ({
@@ -36,6 +40,7 @@ Future<ServerInstallResult> installServerOverSsh({
   required String? privateKey,
   required String? passphrase,
   required String sudoPassword,
+  String? panelDomain,
   required Future<bool> Function(String algorithm, String fingerprint)
   verifyHost,
   required void Function(String, int?) onProgress,
@@ -45,6 +50,9 @@ Future<ServerInstallResult> installServerOverSsh({
       port > 65535 ||
       sudoPassword.contains(RegExp(r'[\r\n]'))) {
     throw ArgumentError('Некорректные параметры SSH.');
+  }
+  if (panelDomain != null && !validPanelDomain(panelDomain)) {
+    throw ArgumentError('Некорректное доменное имя.');
   }
   final keys =
       privateKey == null ? null : SSHKeyPair.fromPem(privateKey, passphrase);
@@ -86,10 +94,22 @@ Future<ServerInstallResult> installServerOverSsh({
     final asset = (await rootBundle.loadString(
       'updater/${protocol.name}-server.sh',
     )).replaceAll('\r\n', '\n');
+    final https =
+        protocol == SshServerProtocol.panel
+            ? (await rootBundle.loadString(
+              'updater/panel-https.inc',
+            )).replaceAll('\r\n', '\n')
+            : '';
+    final panelSetup =
+        protocol == SshServerProtocol.panel
+            ? 'export LALUNE_PANEL_NAME=${panelDomain ?? host} LALUNE_PANEL_TLS=${panelDomain == null ? 'ip' : 'domain'}'
+            : '';
     final script = '''
 main() {
 export ROVS_SSH_PORT=$port ROVS_PUBLIC_IP=$host LALUNE_HOST=$host
 export LALUNE_PANEL_PASSWORD=$panelPassword LALUNE_TUNNEL_PASSWORD=$tunnelPassword
+$panelSetup
+$https
 $asset
 }
 main </dev/null
@@ -178,7 +198,9 @@ main </dev/null
     }
     return (
       panel:
-          panelPort == null || protocol == SshServerProtocol.panel
+          protocol == SshServerProtocol.panel
+              ? panelPath
+              : panelPort == null
               ? null
               : Uri(
                 scheme: 'https',
@@ -211,82 +233,4 @@ main </dev/null
 String _randomPassword() {
   final random = Random.secure();
   return base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
-}
-
-SSHClient? _panelClient;
-Timer? _panelTimer;
-
-Future<void> openPanelOverSsh(Map<String, dynamic> server) async {
-  final access = server['sshAccess'] as Map<String, dynamic>?;
-  final fingerprint = access?['fingerprint'] as String?;
-  if (access == null || fingerprint == null) {
-    throw StateError('Сначала сохрани SSH-доступ к этому VPS.');
-  }
-  final key = access['privateKey'] as String?;
-  final identities =
-      key == null
-          ? null
-          : SSHKeyPair.fromPem(key, access['passphrase'] as String?);
-  final client = SSHClient(
-    await SSHSocket.connect(
-      server['host'] as String,
-      server['port'] as int,
-      timeout: const Duration(seconds: 12),
-    ),
-    username: server['sshUser'] as String,
-    identities: identities,
-    onPasswordRequest:
-        identities == null ? () => access['password'] as String? : null,
-    onVerifyHostKey:
-        (_, bytes) =>
-            fingerprint == 'SHA256:${base64.encode(bytes).replaceAll('=', '')}',
-    authTimeout: const Duration(seconds: 20),
-  );
-  try {
-    await client.authenticated.timeout(const Duration(seconds: 20));
-    final probe = await client
-        .forwardLocal('127.0.0.1', 8080)
-        .timeout(const Duration(seconds: 10));
-    probe.close();
-    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final sockets = <Socket>{};
-    listener.listen((socket) async {
-      sockets.add(socket);
-      SSHForwardChannel? channel;
-      try {
-        channel = await client.forwardLocal('127.0.0.1', 8080);
-        await Future.any([
-          socket.cast<List<int>>().pipe(channel.sink),
-          channel.stream.cast<List<int>>().pipe(socket),
-        ]);
-      } catch (_) {
-        // Closing the local socket lets the browser retry the request.
-      } finally {
-        channel?.close();
-        sockets.remove(socket);
-        socket.destroy();
-      }
-    });
-    unawaited(
-      client.done.then<void>((_) {}, onError: (Object _) {}).whenComplete(
-        () async {
-          for (final socket in sockets) {
-            socket.destroy();
-          }
-          await listener.close();
-        },
-      ),
-    );
-    final uri = Uri(scheme: 'http', host: '127.0.0.1', port: listener.port);
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      throw StateError('Не удалось открыть браузер.');
-    }
-    _panelTimer?.cancel();
-    _panelClient?.close();
-    _panelClient = client;
-    _panelTimer = Timer(const Duration(hours: 1), client.close);
-  } catch (_) {
-    client.close();
-    rethrow;
-  }
 }

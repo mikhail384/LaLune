@@ -1,5 +1,6 @@
 import base64
 import datetime as dt
+from email.message import Message
 import json
 import tempfile
 import unittest
@@ -25,6 +26,13 @@ class PanelTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.handler = panel.Handler.__new__(panel.Handler)
         self.handler.server = SimpleNamespace(host=panel.HostInfo(self.db_path.parent))
+
+    def test_api_rejects_cross_origin_form_media_type(self):
+        self.handler.headers = Message()
+        self.handler.headers["Content-Type"] = "text/plain"
+        with self.assertRaises(panel.PanelError) as error:
+            self.handler.json_body()
+        self.assertEqual(error.exception.status, 415)
 
     def test_metrics_are_sampled(self):
         status, metrics = self.api("/api/metrics", "GET")

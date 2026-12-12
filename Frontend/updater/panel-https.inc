@@ -1,0 +1,142 @@
+configure_https() {
+  local name="$LALUNE_PANEL_NAME" acme=/var/www/lalune-acme
+  local nginx_file=/etc/nginx/conf.d/lalune-panel.conf state=/etc/lalune-panel/https.env
+  local url="https://$name" cert cert_name candidate
+  local -a identity verify
+  if [ "$LALUNE_PANEL_TLS" = ip ]; then
+    identity=(--preferred-profile shortlived --ip-address "$name")
+    verify=(-verify_ip "$name")
+  else
+    identity=(-d "$name")
+    verify=(-verify_hostname "$name")
+  fi
+  command -v apt-get >/dev/null || { echo 'Для автоматической настройки HTTPS нужен Debian или Ubuntu.'; return 1; }
+  if ! command -v nginx >/dev/null || ! command -v htpasswd >/dev/null; then
+    apt-get -o DPkg::Lock::Timeout=60 update
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y nginx apache2-utils
+  fi
+  local certbot=/opt/lalune-certbot/bin/certbot
+  if [ ! -x "$certbot" ]; then
+    python3 -m venv /opt/lalune-certbot
+    /opt/lalune-certbot/bin/pip install 'certbot==5.11.0'
+  fi
+  install -d -m 0755 "$acme" /etc/letsencrypt/renewal-hooks/deploy
+  local old="$work/nginx.old"
+  if [ -f "$nginx_file" ]; then cp "$nginx_file" "$old"; fi
+  apply_nginx() {
+    local check
+    if check=$(nginx -t 2>&1) && ! printf '%s' "$check" | grep -q 'conflicting server name'; then
+      systemctl reload-or-restart nginx
+    else
+      printf '%s\n' "$check" >&2
+      return 1
+    fi
+  }
+  restore_nginx() {
+    if [ -f "$old" ]; then cp "$old" "$nginx_file"; else rm -f -- "$nginx_file"; fi
+    systemctl reload-or-restart nginx || true
+  }
+  http_vhost() {
+    cat <<CONF
+server {
+    listen 80;
+    server_name $name;
+    location ^~ /.well-known/acme-challenge/ { root $acme; }
+    location / { return $1; }
+}
+CONF
+  }
+  cert=
+  for candidate in /etc/letsencrypt/live/*; do
+    if [ -s "$candidate/cert.pem" ] && [ -s "$candidate/privkey.pem" ] &&
+       [ -s "$candidate/fullchain.pem" ] && [ -s "$candidate/chain.pem" ] &&
+       [ -f "/etc/letsencrypt/renewal/${candidate##*/}.conf" ] &&
+       openssl verify "${verify[@]}" -untrusted "$candidate/chain.pem" "$candidate/cert.pem" >/dev/null 2>&1; then
+      cert="$candidate"
+      break
+    fi
+  done
+  if [ -z "$cert" ]; then
+    echo 'LALUNE_PROGRESS|94|Запрашиваем сертификат Let’s Encrypt…'
+    http_vhost '404' > "$nginx_file"
+    if ! apply_nginx; then restore_nginx; return 1; fi
+    cert_name="lalune-$name"
+    if ! "$certbot" certonly --non-interactive --agree-tos --register-unsafely-without-email \
+          --webroot -w "$acme" --cert-name "$cert_name" "${identity[@]}"; then
+      restore_nginx
+      echo 'Let’s Encrypt не подтвердил адрес. Проверь DNS и входящие TCP-порты 80 и 443.'
+      return 1
+    fi
+    cert="/etc/letsencrypt/live/$cert_name"
+  fi
+  cert_name="${cert##*/}"
+  local password bearer
+  if [ ! -s /etc/lalune-panel/admin.password ]; then
+    openssl rand -hex 20 > /etc/lalune-panel/admin.password
+  fi
+  password=$(cat /etc/lalune-panel/admin.password)
+  printf '%s\n' "$password" | htpasswd -iBc "$work/lalune.htpasswd" admin
+  install -m 0640 -o root -g www-data "$work/lalune.htpasswd" /etc/lalune-panel.htpasswd
+  bearer=$(sed -n 's/^PANEL_TOKEN=//p' /etc/lalune-panel/server.env)
+  [[ "$bearer" =~ ^[A-Za-z0-9_-]{24,}$ ]] || { restore_nginx; echo 'Некорректный внутренний токен панели.'; return 1; }
+  {
+    http_vhost "308 $url\$request_uri"
+    cat <<CONF
+server {
+    listen 443 ssl;
+    server_name $name;
+    ssl_certificate $cert/fullchain.pem;
+    ssl_certificate_key $cert/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+    auth_basic "LaLune Panel";
+    auth_basic_user_file /etc/lalune-panel.htpasswd;
+    client_max_body_size 1m;
+    add_header Strict-Transport-Security "max-age=86400" always;
+    location / {
+        proxy_set_header Authorization "Bearer $bearer";
+        proxy_pass http://127.0.0.1:8080;
+    }
+    location ^~ /config/ {
+        auth_basic off;
+        proxy_set_header Authorization "";
+        proxy_pass http://127.0.0.1:8080;
+    }
+}
+CONF
+  } > "$nginx_file"
+  chmod 600 "$nginx_file"
+  if ! apply_nginx; then restore_nginx; return 1; fi
+  printf 'LALUNE_CERT_NAME=%s\n' "$cert_name" > "$state"
+  chmod 0600 "$state"
+  cat >/etc/systemd/system/lalune-certbot-renew.service <<'UNIT'
+[Unit]
+Description=Renew LaLune Panel TLS certificate
+After=network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/lalune-panel/https.env
+ExecStart=/opt/lalune-certbot/bin/certbot renew --quiet --cert-name ${LALUNE_CERT_NAME} --deploy-hook "/usr/bin/systemctl reload nginx"
+UNIT
+  cat >/etc/systemd/system/lalune-certbot-renew.timer <<'UNIT'
+[Unit]
+Description=Check LaLune Panel TLS certificate every 6 hours
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+RandomizedDelaySec=600
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+  printf '%s\n' '#!/bin/sh' '/usr/bin/systemctl reload nginx' > /etc/letsencrypt/renewal-hooks/deploy/lalune-nginx
+  chmod 755 /etc/letsencrypt/renewal-hooks/deploy/lalune-nginx
+  systemctl daemon-reload
+  systemctl enable --now lalune-certbot-renew.timer
+  sed -i '/^PANEL_PUBLIC_URL=/d' /etc/lalune-panel/server.env
+  printf 'PANEL_PUBLIC_URL=%s\n' "$url" >> /etc/lalune-panel/server.env
+  systemctl restart lalune-panel.service
+  printf 'user = "%s"\n' "admin:$password" | curl --config - --silent --show-error --fail --max-time 10 --retry 5 --retry-connrefused \
+       --resolve "$name:443:127.0.0.1" "$url/health" >/dev/null
+  printf 'LALUNE_PANEL|%s|%s|%s\n' "$(printf admin | base64 -w0)" \
+         "$(printf '%s' "$password" | base64 -w0)" "$(printf '%s' "$url" | base64 -w0)"
+}

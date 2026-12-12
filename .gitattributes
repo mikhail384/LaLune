@@ -1,2 +1,3 @@
 Frontend/updater/panel-server.sh text eol=lf
 Core/Panel/install-host.sh text eol=lf
+Frontend/updater/panel-https.inc text eol=lf

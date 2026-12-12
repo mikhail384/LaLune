@@ -115,6 +115,12 @@ class _PanelState extends State<Panel> {
   Timer? timer;
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(refresh().catchError((Object _) {}));
+  }
+
+  @override
   void dispose() {
     timer?.cancel();
     client.close();
@@ -124,7 +130,8 @@ class _PanelState extends State<Panel> {
 
   Future<Record> api(String path, {String method = 'GET', Record? body}) async {
     final request = http.Request(method, Uri.base.resolve('/api/$path'));
-    request.headers['Authorization'] = 'Bearer ${session ?? token.text.trim()}';
+    final auth = session ?? token.text.trim();
+    if (auth.isNotEmpty) request.headers['Authorization'] = 'Bearer $auth';
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
       request.bodyBytes = utf8.encode(jsonEncode(body));
@@ -700,20 +707,21 @@ class _PanelState extends State<Panel> {
                     tooltip: 'Обновить',
                     icon: const Icon(Icons.refresh),
                   ),
-                  IconButton(
-                    onPressed:
-                        busy
-                            ? null
-                            : () => setState(() {
-                              session = null;
-                              error = null;
-                              configs = [];
-                              groups = [];
-                              settings = {};
-                            }),
-                    tooltip: 'Выйти',
-                    icon: const Icon(Icons.logout),
-                  ),
+                  if (session?.isNotEmpty == true)
+                    IconButton(
+                      onPressed:
+                          busy
+                              ? null
+                              : () => setState(() {
+                                session = null;
+                                error = null;
+                                configs = [];
+                                groups = [];
+                                settings = {};
+                              }),
+                      tooltip: 'Выйти',
+                      icon: const Icon(Icons.logout),
+                    ),
                 ]
                 : null,
       ),
