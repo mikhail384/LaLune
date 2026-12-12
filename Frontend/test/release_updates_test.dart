@@ -36,6 +36,48 @@ http.Response _payload({
 
 void main() {
   test(
+    'selects the highest installable preview despite later CI releases',
+    () async {
+      Map<String, Object> preview(String tag, String date, {bool apk = true}) =>
+          {
+            'tag_name': tag,
+            'draft': false,
+            'prerelease': true,
+            'published_at': date,
+            'assets': [
+              if (apk)
+                {
+                  'name': 'LaLune-Android.apk',
+                  'state': 'uploaded',
+                  'size': 4096,
+                  'digest': 'sha256:${'a' * 64}',
+                },
+            ],
+          };
+
+      final client = MockClient(
+        (_) async => http.Response(
+          jsonEncode([
+            preview('1.1.9-0000000', '2026-12-12T13:00:00Z', apk: false),
+            preview('1.1.7-23be91b', '2026-12-12T12:00:00Z'),
+            preview('1.1.8-eca2c3b', '2026-12-12T11:00:00Z'),
+          ]),
+          200,
+        ),
+      );
+      final result =
+          await ReleaseUpdates(
+            client,
+            installedTag: '1.1.7-1b3ffd4',
+            includePreviews: true,
+            acceptAssets: (assets) => assets.containsKey('LaLune-Android.apk'),
+          ).check();
+      expect(result.latestTag, '1.1.8-eca2c3b');
+      expect(result.update!.assets['LaLune-Android.apk'], isNotNull);
+    },
+  );
+
+  test(
     'loads the latest release name, UTF-8 changelog and exact project link',
     () async {
       final client = MockClient((req) async {

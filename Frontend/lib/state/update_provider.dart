@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
@@ -9,7 +11,13 @@ import '../models/update_info.dart';
 final releaseUpdatesProvider = Provider<ReleaseUpdates>((ref) {
   final client = http.Client();
   ref.onDispose(client.close);
-  return ReleaseUpdates(client);
+  return ReleaseUpdates(
+    client,
+    acceptAssets:
+        Platform.isAndroid
+            ? (assets) => assets.containsKey('LaLune-Android.apk')
+            : null,
+  );
 });
 
 final updateCheckProvider =

@@ -18,10 +18,17 @@ const releaseRepository = String.fromEnvironment(
 const previewUpdates = bool.fromEnvironment('LALUNE_PREVIEW_UPDATES');
 
 class ReleaseUpdates {
-  ReleaseUpdates(this.client, {this.installedTag = installedRelease});
+  ReleaseUpdates(
+    this.client, {
+    this.installedTag = installedRelease,
+    this.includePreviews = previewUpdates,
+    this.acceptAssets,
+  });
 
   final http.Client client;
   final String installedTag;
+  final bool includePreviews;
+  final bool Function(Map<String, ReleaseAsset>)? acceptAssets;
 
   static final _tagPattern = RegExp(
     r'^v?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:-([0-9a-f]{7,40}))?$',
@@ -49,7 +56,7 @@ class ReleaseUpdates {
       await _getReleaseData(path) as Map<String, dynamic>?;
 
   Future<Map<String, dynamic>?> _latest() async {
-    if (!previewUpdates) return _release('latest');
+    if (!includePreviews) return _release('latest');
     final releases = await _getReleaseData('') as List<dynamic>? ?? [];
     final previews =
         releases.whereType<Map<String, dynamic>>().where((entry) {
@@ -58,14 +65,30 @@ class ReleaseUpdates {
               entry['prerelease'] == true &&
               tag is String &&
               _tagPattern.hasMatch(tag) &&
-              DateTime.tryParse(entry['published_at'] as String? ?? '') != null;
+              DateTime.tryParse(entry['published_at'] as String? ?? '') !=
+                  null &&
+              (acceptAssets?.call(_assets(entry, tag)) ?? true);
         }).toList();
-    previews.sort(
-      (a, b) => DateTime.parse(
-        b['published_at'] as String,
-      ).compareTo(DateTime.parse(a['published_at'] as String)),
-    );
+    previews.sort((a, b) {
+      final version = _compareVersions(
+        _tagPattern.firstMatch(b['tag_name'] as String)!,
+        _tagPattern.firstMatch(a['tag_name'] as String)!,
+      );
+      return version != 0
+          ? version
+          : DateTime.parse(
+            b['published_at'] as String,
+          ).compareTo(DateTime.parse(a['published_at'] as String));
+    });
     return previews.isEmpty ? null : previews.first;
+  }
+
+  static int _compareVersions(RegExpMatch a, RegExpMatch b) {
+    for (var i = 1; i <= 3; i++) {
+      final result = int.parse(a[i] ?? '0').compareTo(int.parse(b[i] ?? '0'));
+      if (result != 0) return result;
+    }
+    return 0;
   }
 
   Map<String, ReleaseAsset> _assets(Map<String, dynamic> release, String tag) {
@@ -110,7 +133,7 @@ class ReleaseUpdates {
     if (remote == null ||
         published == null ||
         latest['draft'] == true ||
-        (!previewUpdates && latest['prerelease'] == true)) {
+        (!includePreviews && latest['prerelease'] == true)) {
       throw const FormatException('Invalid GitHub release');
     }
 
@@ -119,13 +142,7 @@ class ReleaseUpdates {
       return (latestTag: tag, update: null);
     }
 
-    var comparison = 0;
-    for (var i = 1; i <= 3; i++) {
-      comparison = int.parse(
-        remote[i] ?? '0',
-      ).compareTo(int.parse(local[i] ?? '0'));
-      if (comparison != 0) break;
-    }
+    final comparison = _compareVersions(remote, local);
     if (comparison == 0) {
       // The exact installed build can legitimately be newer than /latest.
       // Compare publication times for same-base releases, not their hashes.
