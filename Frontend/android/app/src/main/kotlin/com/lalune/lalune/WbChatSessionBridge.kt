@@ -252,7 +252,9 @@ class WbChatSessionBridge(
         browser.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            useWideViewPort = true
+            useWideViewPort = false
+            loadWithOverviewMode = false
+            userAgentString = mobileUserAgent(ui)
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -295,6 +297,9 @@ class WbChatSessionBridge(
                 child.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    useWideViewPort = false
+                    loadWithOverviewMode = false
+                    userAgentString = mobileUserAgent(view.context)
                     allowFileAccess = false
                     allowContentAccess = false
                 }
@@ -358,6 +363,11 @@ class WbChatSessionBridge(
 
     private fun detach() {
         webView?.let { browser -> (browser.parent as? ViewGroup)?.removeView(browser) }
+    }
+
+    private fun mobileUserAgent(context: Context): String {
+        val agent = WebSettings.getDefaultUserAgent(context)
+        return if ("Mobile" in agent) agent else agent.replace(" Safari/", " Mobile Safari/")
     }
 
     private fun destroy(view: WebView) {
