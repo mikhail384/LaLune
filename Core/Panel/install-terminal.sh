@@ -51,7 +51,7 @@ systemctl enable lalune-terminal.service
 systemctl restart lalune-terminal.service
 systemctl is-active --quiet lalune-terminal.service
 curl -fsS --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:7681/terminal/ > "$temporary"
-grep -qi '<title>ttyd</title>' "$temporary"
+grep -qiE '<title>ttyd([^<]*)</title>' "$temporary"
 echo 'Терминал готов на внутреннем адресе 127.0.0.1:7681/terminal/.'
 
 if [ "${2:-}" = "--existing-nginx" ]; then
