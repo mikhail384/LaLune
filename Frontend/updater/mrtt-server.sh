@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+[ -c /dev/net/tun ] || { echo 'Для MRTT нужен доступный /dev/net/tun.' >&2; exit 1; }
 unit=lalune-mrtt.service
 state=/var/lib/lalune-mrtt
 bin=/opt/lalune-mrtt/server
@@ -89,6 +90,8 @@ After=network-online.target
 User=lalune-mrtt
 ExecStart=$bin -listen 0.0.0.0:$peer -config-dir $state -password-file $state/main.password -dns 1.1.1.1,1.0.0.1 -admin-listen 127.0.0.1:$admin -admin-token-file $state/admin.token -admin-cert $state/admin.crt -admin-key $state/admin.key
 Restart=on-failure
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=true
 UMask=0077
 [Install]
