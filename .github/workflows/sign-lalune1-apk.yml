@@ -32,6 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n Frontend/updater/panel-server.sh
+          bash -n Frontend/updater/panel-https.inc
           for script in Frontend/updater/{rovs,tots}-server.sh; do
             bash -n "$script"
             (
@@ -377,7 +378,7 @@ jobs:
       - name: Build Android APK (release, signed)
         working-directory: Frontend
         env:
-          LALUNE_RELEASE_TAG: 1.1.16-d369281
+          LALUNE_RELEASE_TAG: 1.1.16-fc615e3
         run: |
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
           if [[ "$GITHUB_REF" == refs/heads/codex/sign-lalune-panel-android ]]; then
