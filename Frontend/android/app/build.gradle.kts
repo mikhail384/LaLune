@@ -46,7 +46,9 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.lalune.lalune"
+        // The existing test channel has its own Android application ID.
+        applicationId = providers.gradleProperty("laluneApplicationId")
+            .orElse("com.lalune.lalune").get()
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
