@@ -15,6 +15,15 @@ if [ ! -f "$managed" ] && systemctl cat mrtt.service >/dev/null 2>&1; then
   echo 'MRTT уже установлен отдельной службой. Сохраняем её и её конфигурацию.' >&2
   exit 1
 fi
+if ! command -v ip >/dev/null || ! command -v iptables >/dev/null; then
+  command -v apt-get >/dev/null || { echo 'Для MRTT нужны пакеты iproute2 и iptables.' >&2; exit 1; }
+  apt-get -o DPkg::Lock::Timeout=60 update
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y iproute2 iptables
+fi
+if [ ! -f "$managed" ] && ip link show mrttraw0 >/dev/null 2>&1; then
+  echo 'Интерфейс mrttraw0 уже занят другой установкой MRTT.' >&2
+  exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 curl -fsSL --proto '=https' --retry 2 --max-time 120 \
