@@ -31,6 +31,7 @@ import '../widgets/confirm_dialog.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
+import '../widgets/server_install_dialog.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
@@ -1683,6 +1684,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         }),
         const SizedBox(height: 14),
         const Divider(height: 1),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => showServerInstallDialog(context),
+            icon: const Icon(Icons.dns_outlined),
+            label: const Text('Установить сервер'),
+          ),
+        ),
         const SizedBox(height: 14),
         Text('РОУТЕРЫ',
             style: TextStyle(
