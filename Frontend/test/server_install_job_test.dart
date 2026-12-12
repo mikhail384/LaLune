@@ -5,10 +5,60 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lalune/api/server_ssh_install.dart';
+import 'package:lalune/state/saved_servers.dart';
 import 'package:lalune/state/server_install_job.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('stores panel access and preserves it across an update', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel('com.lalune/native');
+    var stored = '[]';
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'readSavedServers') return stored;
+      if (call.method == 'writeSavedServers')
+        stored = call.arguments['servers'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final job = container.read(serverInstallJobProvider.notifier);
+    const server = (
+      protocol: SshServerProtocol.rovs,
+      host: '192.0.2.10',
+      port: 2222,
+      sshUser: 'root',
+    );
+    await job.run(
+      (_) async => (
+        panel: 'https://192.0.2.10:46102',
+        panelUser: 'operator',
+        password: 'fixture',
+        tunnelPassword: 'access-fixture',
+        updated: false,
+      ),
+      server: server,
+    );
+    await job.run(
+      (_) async => (
+        panel: 'https://192.0.2.10:46102',
+        panelUser: null,
+        password: null,
+        tunnelPassword: null,
+        updated: true,
+      ),
+      server: server,
+    );
+    final saved = (await container.read(savedServersProvider.future)).single;
+    expect(saved['panelUser'], 'operator');
+    expect(saved['password'], 'fixture');
+    expect(saved['port'], 2222);
+  });
 
   test('keeps progress and history outside the installation dialog', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -48,6 +98,7 @@ void main() {
       panel: null,
       password: null,
       tunnelPassword: null,
+      panelUser: null,
       updated: true,
     ));
     await running;

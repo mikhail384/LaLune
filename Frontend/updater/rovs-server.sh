@@ -62,4 +62,18 @@ if [ "$runtime" = docker ]; then
 else
   systemctl is-active --quiet "$unit.service"
 fi
+config="/etc/$unit/rovs.env"
+read_panel_value() {
+  sed -n "s/^[[:space:]]*\(export[[:space:]]\+\)\?$1=//p" "$config" |
+    tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+if [ -r "$config" ]; then
+  login=$(read_panel_value ROVS_WEB_USER)
+  password=$(read_panel_value ROVS_WEB_PASS)
+  path=$(read_panel_value ROVS_WEB_SECRET_PATH)
+  printf 'LALUNE_PANEL|%s|%s|%s\n' \
+    "$(printf '%s' "$login" | base64 -w0)" \
+    "$(printf '%s' "$password" | base64 -w0)" \
+    "$(printf '%s' "$path" | base64 -w0)"
+fi
 printf 'LALUNE_RESULT|%s|%s\n' "$action" "$web"
