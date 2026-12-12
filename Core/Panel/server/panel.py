@@ -371,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def send(self, status, data, content_type="application/json"):
-        if content_type == "application/json":
+        if content_type == "application/json" and not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         elif isinstance(data, str):
             data = data.encode()
@@ -423,7 +423,8 @@ class Handler(BaseHTTPRequestHandler):
                 root = self.server.web
                 file = (root / path.lstrip("/")).resolve() if path != "/" else root / "index.html"
                 if file.is_relative_to(root) and file.is_file():
-                    return self.send(HTTP.OK, file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
+                    content_type = {".js": "text/javascript", ".wasm": "application/wasm"}.get(file.suffix)
+                    return self.send(HTTP.OK, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
             raise PanelError(HTTP.NOT_FOUND, "Страница не найдена")
         except PanelError as error:
             if path.startswith("/config/"):
