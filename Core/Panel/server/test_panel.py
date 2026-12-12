@@ -2,6 +2,7 @@ import base64
 import datetime as dt
 from email.message import Message
 import json
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +45,62 @@ class PanelTests(unittest.TestCase):
         result = host.core_status()
         self.assertEqual(result["state"], "done")
         self.assertEqual([item["state"] for item in result["items"]], ["done", "error", "done"])
+
+    def test_rovs_settings_are_verified_before_saving_and_keep_hashes(self):
+        self.api("/api/settings/RoVS", "PUT", {
+            "url": "https://old.example", "token": "old",
+            "host": "vpn.example", "port": "46000", "hashes": "my-hashes",
+        })
+        new_settings = {
+            "url": "https://127.0.0.1:46102", "token": "service-token",
+            "host": "192.0.2.1", "port": "46100", "caPem": "fixture",
+        }
+        with patch.object(panel, "upstream", return_value={}):
+            with self.assertRaises(ValueError):
+                panel.configure_installed_core(self.db_path, "RoVS", new_settings)
+        self.assertEqual(panel.setting(self.db, "RoVS")["token"], "old")
+        with patch.object(panel, "upstream", return_value=[]) as probe:
+            panel.configure_installed_core(self.db_path, "RoVS", new_settings)
+        self.assertEqual(probe.call_args.args[1], "/api/clients")
+        saved = panel.setting(self.db, "RoVS")
+        self.assertEqual(saved["token"], "service-token")
+        self.assertEqual(saved["hashes"], "my-hashes")
+
+    def test_tots_probe_preserves_saved_provider_credentials(self):
+        self.api("/api/settings/ToTS", "PUT", {
+            "url": "http://127.0.0.1:9080", "token": "old",
+            "provider": "jazz", "providerData": {"jazz": {"room": "example"}},
+        })
+        probe = panel.urllib.error.HTTPError(
+            "http://127.0.0.1:9081/v1/configs", 400, "bad request",
+            None, io.BytesIO(b"password too short"),
+        )
+        with patch.object(panel.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = probe
+            panel.configure_installed_core(self.db_path, "ToTS", {
+                "url": "http://127.0.0.1:9081", "token": "local-admin",
+            })
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.headers["Authorization"], "Bearer local-admin")
+            self.assertLess(len(json.loads(request.data)["password"]), 8)
+        saved = panel.setting(self.db, "ToTS")
+        self.assertEqual(saved["provider"], "jazz")
+        self.assertEqual(saved["providerData"], {"jazz": {"room": "example"}})
+        self.assertEqual(saved["url"], "http://127.0.0.1:9081")
+
+    def test_worker_only_passes_credentials_to_configuration_callback(self):
+        host = self.handler.server.host
+        items = [{"protocol": "MRTT", "state": "queued"}]
+        host.core_job = {"state": "running", "items": items}
+        detected = {"url": "https://127.0.0.1:56100", "token": "secret"}
+        saved = []
+        with patch.object(host, "action", return_value={"ok": True, "management": detected}):
+            host._install_cores(items, "192.0.2.1", lambda name, config: saved.append((name, config)))
+        self.assertEqual(saved, [("MRTT", detected)])
+        result = host.core_status()["items"][0]["result"]
+        self.assertTrue(result["configured"])
+        self.assertNotIn("management", result)
+        self.assertNotIn("secret", json.dumps(result))
 
     def test_metrics_are_sampled(self):
         status, metrics = self.api("/api/metrics", "GET")

@@ -203,10 +203,23 @@ class _PanelState extends State<Panel> {
         _ => 'terminal',
       });
       if (!mounted || session == null) return;
+      final installationFinished =
+          selected == 2 &&
+          result['state'] == 'done' &&
+          coreJob['state'] != 'done';
       setState(() {
         if (selected == 0) metrics = result;
         if (selected == 1) online = (result['active'] as Record?) ?? {};
         if (selected == 2) coreJob = result;
+        if (installationFinished) {
+          unawaited(
+            api('settings')
+                .then((settingsResult) {
+                  if (mounted) setState(() => settings = settingsResult);
+                })
+                .catchError((Object _) {}),
+          );
+        }
         if (selected == 3) logText = result['text'] as String? ?? '';
         if (selected == 4) terminalUrl = result['url'] as String? ?? '';
       });
@@ -584,6 +597,9 @@ class _PanelState extends State<Panel> {
                     _ => 'В очереди',
                   },
                   if (item['result'] case final Record result) ...[
+                    if (result['configured'] == true) 'API управления настроен',
+                    if (result['configuration_error'] case final String error)
+                      error,
                     if (result['address'] case final String address) address,
                     if (result['connection_password']
                         case final String password)
@@ -827,6 +843,13 @@ class _PanelState extends State<Panel> {
                   ),
                 if ((coreJob['items'] as List?)?.isNotEmpty == true)
                   coreProgress(),
+                if ((settings['MRTT'] as Record?)?.isNotEmpty == true)
+                  const Card(
+                    child: ListTile(
+                      title: Text('MRTT'),
+                      subtitle: Text('Локальный API управления настроен'),
+                    ),
+                  ),
                 ...fields.keys.map(
                   (protocol) => Card(
                     child: ListTile(

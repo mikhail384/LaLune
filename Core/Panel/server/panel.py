@@ -139,7 +139,10 @@ def upstream(settings, path, body=None, method="POST", *, expect_list=False, tim
     )
     try:
         context = ssl.create_default_context(cadata=settings.get("caPem") or None)
-        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context))
+        handlers = [NoRedirect(), urllib.request.HTTPSHandler(context=context)]
+        if url.urlsplit(settings["url"]).hostname in ("127.0.0.1", "::1", "localhost"):
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
         with opener.open(request, timeout=timeout) as response:
             payload = response.read(MAX_BODY + 1)
         if not payload:
@@ -247,6 +250,46 @@ def initialize(path):
 def setting(db, protocol):
     row = db.execute("SELECT data FROM settings WHERE protocol=?", (protocol,)).fetchone()
     return json.loads(row["data"]) if row else {}
+
+
+def configure_installed_core(database, protocol, detected):
+    if not detected:
+        raise ValueError("Ядро запущено, но реквизиты управления не найдены")
+    with contextlib.closing(connect(database)) as db, db:
+        # Keep the operator's provider data and per-core defaults.
+        saved = {**setting(db, protocol), **detected}
+        if protocol == "ToTS":
+            saved.setdefault("provider", "telemost")
+            saved.setdefault("providerData", {})
+        if protocol in FIELDS:
+            saved = normalized_settings(protocol, saved, {})
+        if protocol == "RoVS":
+            clients = upstream(saved, "/api/clients", method="GET", expect_list=True, timeout=8)
+            if not isinstance(clients, list):
+                raise ValueError("RoVS не вернул список клиентов")
+        elif protocol == "MRTT":
+            result = upstream(saved, "/admin/passwords", method="GET", timeout=8)
+            if not isinstance(result.get("passwords"), list):
+                raise ValueError("MRTT не вернул список ключей")
+        elif protocol == "ToTS":
+            # The native API rejects short passwords before provisioning anything.
+            request = urllib.request.Request(
+                saved["url"] + "/v1/configs",
+                data=json.dumps({
+                    "device_id": str(uuid.uuid4()), "password": "x", "valid_days": 1,
+                    "provider": "telemost", "provider_data": {},
+                }).encode(),
+                headers={"Authorization": "Bearer " + saved["token"], "Content-Type": "application/json"},
+            )
+            opener = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(request, timeout=8):
+                    raise ValueError("ToTS неожиданно принял проверочный запрос")
+            except urllib.error.HTTPError as error:
+                with error:
+                    if error.code != HTTP.BAD_REQUEST or b"password too short" not in error.read(256):
+                        raise ValueError("API ToTS не подтвердил настройки управления") from error
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (protocol, json.dumps(saved)))
 
 
 def client_fields(db, body):
@@ -493,7 +536,10 @@ class Handler(BaseHTTPRequestHandler):
                 bad("Не удалось определить IPv4 VPS. Укажите адрес вручную.")
             protocols = INSTALLABLE_CORES if protocol == "all" else (protocol,)
             try:
-                self.server.host.start_cores(protocols, host)
+                self.server.host.start_cores(
+                    protocols, host,
+                    lambda name, config: configure_installed_core(self.server.database, name, config),
+                )
             except ValueError as error:
                 bad(str(error))
             return HTTP.ACCEPTED, self.server.host.core_status()
@@ -513,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings" and method == "GET":
             return HTTP.OK, {
                 protocol: {k: ("" if k in SECRET_FIELDS else v) for k, v in setting(db, protocol).items()}
-                for protocol in PROTOCOLS
+                for protocol in (*PROTOCOLS, "MRTT")
             }
         if path.startswith("/api/settings/") and method == "PUT":
             protocol = path.rsplit("/", 1)[-1]

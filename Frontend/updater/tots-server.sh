@@ -31,11 +31,21 @@ curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 1
 test -s "$work/install.sh" || { echo 'Не удалось сохранить установщик ToTS.' >&2; exit 1; }
 printf '%s  %s\n' 'ae613dccf06eab7ad4be73da5ede1c78325466091bc0f81b343f321e64d83703' "$work/install.sh" | sha256sum -c
 bash "$work/install.sh"
+restart_needed=false
 if [ "$action" = install ]; then
   sed -i "s/^TOTS_PUBLIC_HOST=.*/TOTS_PUBLIC_HOST=$LALUNE_HOST/; s/^TOTS_API_LISTEN=.*/TOTS_API_LISTEN=127.0.0.1:$api/; s/^TOTS_WEBRTC_LISTEN=.*/TOTS_WEBRTC_LISTEN=0.0.0.0:$rtc/; s/^TOTS_TURN_LISTEN=.*/TOTS_TURN_LISTEN=0.0.0.0:$turn/" /etc/tots/server.env
   grep -Fxq "TOTS_PUBLIC_HOST=$LALUNE_HOST" /etc/tots/server.env
-  systemctl restart tots-server.service
+  restart_needed=true
 fi
+if [ "${LALUNE_RECORD_MANAGEMENT:-}" = 1 ]; then
+  token=$(sed -n 's/^TOTS_ADMIN_TOKEN=//p' /etc/tots/server.env | tail -n 1)
+  if [ -z "$token" ] || [ "$token" = '""' ] || [ "$token" = "''" ]; then
+    sed -i '/^TOTS_ADMIN_TOKEN=/d' /etc/tots/server.env
+    printf 'TOTS_ADMIN_TOKEN=%s\n' "$LALUNE_PANEL_PASSWORD" >> /etc/tots/server.env
+    restart_needed=true
+  fi
+fi
+if [ "$restart_needed" = true ]; then systemctl restart tots-server.service; fi
 echo 'LALUNE_PROGRESS|85|Проверка службы ToTS'
 systemctl is-active --quiet tots-server.service
 printf 'LALUNE_RESULT|%s|none\n' "$action"
