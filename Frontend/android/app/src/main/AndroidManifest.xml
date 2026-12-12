@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="1001010"
-    android:versionName="1.1.10"
+    android:versionCode="1001011"
+    android:versionName="1.1.11"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Сеть -->
@@ -16,6 +16,8 @@
 
     <!-- VPN + foreground service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -42,6 +44,10 @@
         android:usesCleartextTraffic="true"
         android:extractNativeLibs="true"
         tools:targetApi="34">
+
+        <service android:name=".ServerInstallService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

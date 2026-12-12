@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/log_digest.dart';
 import '../state/logs_notifier.dart';
+import '../state/server_install_job.dart';
 import '../state/providers.dart';
 import '../utils/log_exporter.dart';
 import '../widgets/glass_card.dart';
@@ -135,7 +136,14 @@ if (mounted) setState(() => _sharing = false);
   
   @override
   Widget build(BuildContext context) {
-    final logs = ref.watch(logsProvider);
+    final backendLogs = ref.watch(logsProvider);
+    final installLogs = ref.watch(serverInstallJobProvider.select((job) => job.logs));
+    final logs = backendLogs.copyWith(
+      lines: [...backendLogs.lines, ...installLogs],
+      allLines: [...backendLogs.allLines, ...installLogs],
+      times: [...backendLogs.times, ...List.filled(installLogs.length, '')],
+      allTimes: [...backendLogs.allTimes, ...List.filled(installLogs.length, '')],
+    );
     final recentLines = logs.lines.length > _maxVisibleLogs
         ? logs.lines.sublist(logs.lines.length - _maxVisibleLogs)
         : logs.lines;
@@ -208,7 +216,10 @@ icon: const Icon(Icons.share_outlined, size: 20),
                     icon: const Icon(Icons.copy_all_outlined, size: 20),
                   ),
                   IconButton(
-                    onPressed: () => ref.read(logsProvider.notifier).clear(),
+                    onPressed: () {
+                      ref.read(serverInstallJobProvider.notifier).clearLogs();
+                      ref.read(logsProvider.notifier).clear();
+                    },
                     tooltip: 'Очистить',
                     icon: const Icon(Icons.delete_outline, size: 20),
                   ),

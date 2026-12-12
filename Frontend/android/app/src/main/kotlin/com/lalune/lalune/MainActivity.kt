@@ -236,6 +236,26 @@ class MainActivity : FlutterActivity() {
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
+                "startServerInstallForeground" -> {
+                    try {
+                        ContextCompat.startForegroundService(this, Intent(this, ServerInstallService::class.java))
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("foreground_start", "Не удалось запустить фоновую установку", null)
+                    }
+                }
+                "updateServerInstallForeground", "finishServerInstallForeground" -> {
+                    val percent = call.argument<Int>("percent") ?: 0
+                    val status = call.argument<String>("status").orEmpty()
+                    val service = ServerInstallService.active
+                    if (call.method == "finishServerInstallForeground") {
+                        if (service != null) service.finish(percent, status)
+                        else stopService(Intent(this, ServerInstallService::class.java))
+                    } else {
+                        service?.update(percent, status)
+                    }
+                    result.success(null)
+                }
                 "getApiPort" -> result.success(apiPort)
                 "isBackendAlive" -> {
                     scope.launch {
