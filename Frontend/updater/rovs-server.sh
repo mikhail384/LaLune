@@ -3,7 +3,8 @@ umask 077
 work=$(mktemp -d)
 trap 'rm -f -- "$work/install.sh" "$work/rovs-upload-server" "$work/rovs-upload-web.env" "$work/rovs-upload-overrides.json"; rmdir -- "$work" 2>/dev/null || true' EXIT
 echo 'LALUNE_PROGRESS|8|Загрузка установщика RoVS'
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 +  'https://raw.githubusercontent.com/Endlad2/RoVS/986359de826a7164ffc826657c4eadbd7f59ba36/app/src/main/assets/deploy.sh' -o "$work/install.sh"
+curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --output "$work/install.sh" --url 'https://raw.githubusercontent.com/Endlad2/RoVS/986359de826a7164ffc826657c4eadbd7f59ba36/app/src/main/assets/deploy.sh'
+test -s "$work/install.sh" || { echo 'Не удалось сохранить установщик RoVS.' >&2; exit 1; }
 printf '%s  %s\n' '4b85577e6c9e6a2c9e698f48c78cc7bd6517dd4158df98b0234e56f11c28aade' "$work/install.sh" | sha256sum -c
 export LALUNE_ROVS_WORK="$work" ROVS_RELEASE_TAG=2026.12.11.16.18.31
 sed -i 's|/tmp/\.rovs-upload-|$LALUNE_ROVS_WORK/rovs-upload-|g' "$work/install.sh"

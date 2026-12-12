@@ -27,7 +27,8 @@ fi
 work=$(mktemp -d)
 trap 'rm -f -- "$work/install.sh"; rmdir -- "$work" 2>/dev/null || true' EXIT
 echo 'LALUNE_PROGRESS|25|Загрузка пакета ToTS'
-curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 +  'https://raw.githubusercontent.com/Endlad2/ToTS/07b57604b55b12fa04376f37eb1df2a05f2a3562/scripts/install-server.sh' -o "$work/install.sh"
+curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --output "$work/install.sh" --url 'https://raw.githubusercontent.com/Endlad2/ToTS/07b57604b55b12fa04376f37eb1df2a05f2a3562/scripts/install-server.sh'
+test -s "$work/install.sh" || { echo 'Не удалось сохранить установщик ToTS.' >&2; exit 1; }
 printf '%s  %s\n' 'ae613dccf06eab7ad4be73da5ede1c78325466091bc0f81b343f321e64d83703' "$work/install.sh" | sha256sum -c
 bash "$work/install.sh"
 if [ "$action" = install ]; then
