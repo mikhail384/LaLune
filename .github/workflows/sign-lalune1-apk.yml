@@ -376,7 +376,7 @@ jobs:
       - name: Build Android APK (release, signed)
         working-directory: Frontend
         env:
-          LALUNE_RELEASE_TAG: 1.1.14-d713667
+          LALUNE_RELEASE_TAG: 1.1.15-818a6e4
         run: |
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
           if [[ "$GITHUB_REF" == refs/heads/codex/sign-lalune1-1b3ffd4 ]]; then
@@ -426,7 +426,7 @@ jobs:
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/lalune-apk-badging.txt"
           sed -n '1p' "$RUNNER_TEMP/lalune-apk-badging.txt"
-          grep -F "package: name='com.lalune.lalune.test' versionCode='1001014' versionName='1.1.14'" "$RUNNER_TEMP/lalune-apk-badging.txt"
+          grep -F "package: name='com.lalune.lalune.test' versionCode='1001015' versionName='1.1.15'" "$RUNNER_TEMP/lalune-apk-badging.txt"
 
       - name: Remove temporary Android signing material
         if: always()
