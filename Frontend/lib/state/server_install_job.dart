@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/server_ssh_install.dart';
+import 'saved_servers.dart';
 
 class ServerInstallState {
   const ServerInstallState({
@@ -28,19 +29,23 @@ class ServerInstallState {
 
 final serverInstallJobProvider =
     StateNotifierProvider<ServerInstallJob, ServerInstallState>(
-      (_) => ServerInstallJob(),
+      (ref) => ServerInstallJob(ref),
     );
 
 class ServerInstallJob extends StateNotifier<ServerInstallState> {
-  ServerInstallJob() : super(const ServerInstallState());
+  ServerInstallJob(this._ref) : super(const ServerInstallState());
+
+  final Ref _ref;
 
   static const _native = MethodChannel('com.lalune/native');
   bool get _android =>
       defaultTargetPlatform == TargetPlatform.android && !kIsWeb;
 
   Future<ServerInstallResult?> run(
-    Future<ServerInstallResult> Function(void Function(String, int?)) install,
-  ) async {
+    Future<ServerInstallResult> Function(void Function(String, int?)) install, {
+    ({SshServerProtocol protocol, String host, int port, String sshUser})?
+    server,
+  }) async {
     if (state.running) return null;
     state = const ServerInstallState(running: true, status: 'Подготовка');
     var foregroundStarted = false;
@@ -50,12 +55,31 @@ class ServerInstallJob extends StateNotifier<ServerInstallState> {
         foregroundStarted = true;
       }
       final result = await install(_report);
+      String? saveError;
+      if (server != null && supportsSavedServers) {
+        try {
+          await saveInstalledServer(
+            _ref,
+            protocol: server.protocol,
+            host: server.host,
+            port: server.port,
+            sshUser: server.sshUser,
+            result: result,
+          );
+          _report('Сервер сохранён в настройках', null);
+        } catch (_) {
+          saveError =
+              'Сервер работает, но сохранить его на телефоне не удалось.';
+          _report(saveError, null);
+        }
+      }
       final message = result.updated ? 'Сервер обновлён' : 'Сервер установлен';
       _report(message, 100);
       state = ServerInstallState(
         percent: 100,
         status: message,
         result: result,
+        error: saveError,
         logs: state.logs,
       );
       return result;

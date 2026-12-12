@@ -236,6 +236,18 @@ class MainActivity : FlutterActivity() {
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
+                "readSavedServers", "writeSavedServers" -> {
+                    try {
+                        if (call.method == "readSavedServers") {
+                            result.success(ServerVault.read(applicationContext))
+                        } else {
+                            ServerVault.write(applicationContext, requireNotNull(call.argument<String>("servers")))
+                            result.success(null)
+                        }
+                    } catch (_: Exception) {
+                        result.error("server_vault", "Не удалось открыть защищённое хранилище серверов", null)
+                    }
+                }
                 "startServerInstallForeground" -> {
                     try {
                         ContextCompat.startForegroundService(this, Intent(this, ServerInstallService::class.java))

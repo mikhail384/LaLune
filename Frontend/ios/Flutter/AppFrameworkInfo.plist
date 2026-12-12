@@ -15,10 +15,10 @@
   <key>CFBundlePackageType</key>
   <string>FMWK</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.1.13</string>
+  <string>1.1.14</string>
   <key>CFBundleSignature</key>
   <string>????</string>
   <key>CFBundleVersion</key>
-  <string>1001013</string>
+  <string>1001014</string>
 </dict>
 </plist>

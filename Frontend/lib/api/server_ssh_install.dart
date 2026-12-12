@@ -10,7 +10,13 @@ import 'package:flutter/services.dart';
 enum SshServerProtocol { rovs, tots }
 
 typedef ServerInstallResult =
-    ({String? panel, String? password, String? tunnelPassword, bool updated});
+    ({
+      String? panel,
+      String? panelUser,
+      String? password,
+      String? tunnelPassword,
+      bool updated,
+    });
 
 Future<ServerInstallResult> installServerOverSsh({
   required SshServerProtocol protocol,
@@ -84,10 +90,29 @@ main </dev/null
         .timeout(const Duration(seconds: 15));
     final tail = <String>[];
     int? panelPort;
+    String? panelUser;
+    String? actualPanelPassword;
+    String? panelPath;
     var updated = false;
     var confirmed = false;
     void receive(String line) {
       final parts = line.trim().split('|');
+      if (parts.first == 'LALUNE_PANEL') {
+        if (parts.length == 4) {
+          String? decode(String value) {
+            try {
+              return value.isEmpty ? null : utf8.decode(base64.decode(value));
+            } on FormatException {
+              return null;
+            }
+          }
+
+          panelUser = decode(parts[1]);
+          actualPanelPassword = decode(parts[2]);
+          panelPath = decode(parts[3]);
+        }
+        return;
+      }
       if (parts.length == 3 && parts.first == 'LALUNE_RESULT') {
         updated = parts[1] == 'update';
         panelPort = int.tryParse(parts[2]);
@@ -143,9 +168,26 @@ main </dev/null
       );
     }
     return (
-      panel: panelPort == null ? null : 'https://$host:$panelPort',
+      panel:
+          panelPort == null
+              ? null
+              : Uri(
+                scheme: 'https',
+                host: host,
+                port: panelPort,
+                path:
+                    panelPath == null
+                        ? ''
+                        : '/${panelPath!.replaceFirst(RegExp(r'^/+'), '')}',
+              ).toString(),
+      panelUser:
+          panelUser ??
+          (protocol == SshServerProtocol.rovs && !updated ? 'admin' : null),
       password:
-          protocol == SshServerProtocol.rovs && !updated ? panelPassword : null,
+          actualPanelPassword ??
+          (protocol == SshServerProtocol.rovs && !updated
+              ? panelPassword
+              : null),
       tunnelPassword:
           protocol == SshServerProtocol.rovs && !updated
               ? tunnelPassword

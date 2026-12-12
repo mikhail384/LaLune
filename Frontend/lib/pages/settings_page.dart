@@ -34,6 +34,8 @@ import '../widgets/openwrt_install_modal.dart';
 import '../widgets/server_install_dialog.dart';
 import '../widgets/server_ssh_dialog.dart';
 import '../state/server_install_job.dart';
+import '../widgets/saved_servers_dialog.dart';
+import '../state/saved_servers.dart';
 import '../widgets/router_modal.dart';
 import '../widgets/toast.dart';
 import '../widgets/vk_login_dialog.dart';
@@ -504,6 +506,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 Text('${job.percent}% · ${job.status}'),
               ],
               if (job.running) LinearProgressIndicator(value: job.percent / 100),
+              if (supportsSavedServers)
+                TextButton.icon(
+                  onPressed: () => showSavedServers(context),
+                  icon: const Icon(Icons.storage_outlined),
+                  label: const Text('Сохранённые серверы'),
+                ),
               if (job.result case final result?) ServerInstallResultDetails(result: result),
               if (job.error case final error?) Text(error),
             ],

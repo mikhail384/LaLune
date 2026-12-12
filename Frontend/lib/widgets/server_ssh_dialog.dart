@@ -14,19 +14,36 @@ import 'point_dialog.dart';
 
 Future<void> showServerSshDialog(
   BuildContext context,
-  SshServerProtocol protocol,
-) async {
+  SshServerProtocol protocol, {
+  String host = '',
+  int port = 22,
+  String login = 'root',
+}) async {
   await showPointDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _ServerSshDialog(protocol: protocol),
+    builder:
+        (_) => _ServerSshDialog(
+          protocol: protocol,
+          host: host,
+          port: port,
+          login: login,
+        ),
   );
 }
 
 class _ServerSshDialog extends ConsumerStatefulWidget {
-  const _ServerSshDialog({required this.protocol});
+  const _ServerSshDialog({
+    required this.protocol,
+    required this.host,
+    required this.port,
+    required this.login,
+  });
 
   final SshServerProtocol protocol;
+  final String host;
+  final int port;
+  final String login;
 
   @override
   ConsumerState<_ServerSshDialog> createState() => _ServerSshDialogState();
@@ -34,9 +51,9 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
 
 class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
   final _form = GlobalKey<FormState>();
-  final _host = TextEditingController();
-  final _port = TextEditingController(text: '22');
-  final _login = TextEditingController(text: 'root');
+  late final _host = TextEditingController(text: widget.host);
+  late final _port = TextEditingController(text: '${widget.port}');
+  late final _login = TextEditingController(text: widget.login);
   final _password = TextEditingController();
   final _passphrase = TextEditingController();
   final _sudo = TextEditingController();
@@ -143,6 +160,12 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
           sudoPassword: _sudo.text,
           verifyHost: _verifyHost,
           onProgress: progress,
+        ),
+        server: (
+          protocol: widget.protocol,
+          host: _host.text.trim(),
+          port: int.parse(_port.text.trim()),
+          sshUser: _login.text.trim(),
         ),
       );
       if (mounted && result != null) {
@@ -323,7 +346,7 @@ class ServerInstallResultDetails extends StatelessWidget {
             : 'Сервер установлен. Служба запущена.',
         if (result.panel case final panel?) 'Панель: $panel',
         if (result.password case final password?) ...[
-          'Логин: admin',
+          'Логин: ${result.panelUser ?? '—'}',
           'Пароль панели: $password',
         ],
         if (result.tunnelPassword case final password?)
