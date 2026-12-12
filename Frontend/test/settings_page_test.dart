@@ -41,6 +41,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Установка сервера'), findsOneWidget);
     expect(find.text('Скопировать команду'), findsOneWidget);
+    await tester.tap(find.text('CSQTT 2.5 / 2.1.9'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RoVS').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Установить по SSH'));
+    await tester.pumpAndSettle();
+    expect(find.text('Установка RoVS'), findsOneWidget);
+    expect(find.text('IPv4 VPS'), findsOneWidget);
+    expect(find.text('Логин SSH'), findsOneWidget);
+    expect(find.text('Войти по SSH-ключу'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
