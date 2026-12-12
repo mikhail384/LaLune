@@ -377,7 +377,7 @@ jobs:
       - name: Build Android APK (release, signed)
         working-directory: Frontend
         env:
-          LALUNE_RELEASE_TAG: 1.1.16-8aa5f47
+          LALUNE_RELEASE_TAG: 1.1.16-d369281
         run: |
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
           if [[ "$GITHUB_REF" == refs/heads/codex/sign-lalune-panel-android ]]; then
