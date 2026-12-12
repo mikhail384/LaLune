@@ -81,7 +81,7 @@ class HostInfo:
                 return {"state": "idle", "items": []}
             return {**self.core_job, "items": [dict(item) for item in self.core_job["items"]]}
 
-    def start_cores(self, protocols, host):
+    def start_cores(self, protocols, host, configure=None):
         if not self.admin:
             raise ValueError("Требуется установка панели на Linux через systemd")
         with self.lock:
@@ -89,9 +89,9 @@ class HostInfo:
                 raise ValueError("Установка ядер уже запущена")
             items = [{"protocol": protocol, "state": "queued"} for protocol in protocols]
             self.core_job = {"state": "running", "items": items}
-        threading.Thread(target=self._install_cores, args=(items, host), daemon=True).start()
+        threading.Thread(target=self._install_cores, args=(items, host, configure), daemon=True).start()
 
-    def _install_cores(self, items, host):
+    def _install_cores(self, items, host, configure=None):
         for item in items:
             protocol = item["protocol"]
             with self.lock:
@@ -104,6 +104,15 @@ class HostInfo:
                     item.update(state="error", error=str(error))
                 self.log(f"Не удалось установить {protocol}")
             else:
+                detected = result.pop("management", None)
+                if configure is not None:
+                    try:
+                        configure(protocol, detected)
+                    except Exception:
+                        result["configuration_error"] = "Ядро запущено, но API управления не подтвердил настройки"
+                        self.log(f"Не удалось подключить API управления {protocol}")
+                    else:
+                        result["configured"] = True
                 with self.lock:
                     item.update(state="done", result=result)
                 self.log(f"Ядро {protocol} запущено")

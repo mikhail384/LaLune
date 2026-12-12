@@ -15,8 +15,8 @@ flock -n 9 || { echo 'Панель уже устанавливается.'; exit
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 echo 'LALUNE_PROGRESS|30|Скачиваем LaLune Panel…'
-curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-8/LaLune-Panel-vps-preview-8.tar.gz' -o "$work/panel.tar.gz"
-printf '%s  %s\n' '61133f2f89fc734a8ed073eefbe58bcbdbf83d74114ee6015ecb67a0457af89f' "$work/panel.tar.gz" | sha256sum -c
+curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-9/LaLune-Panel-vps-preview-9.tar.gz' -o "$work/panel.tar.gz"
+printf '%s  %s\n' 'e2e7f886f4b153fbe63ef6b58eb635d4593e0bd038726ac670fefbe9785db9f9' "$work/panel.tar.gz" | sha256sum -c
 tar -xzf "$work/panel.tar.gz" -C "$work"
 mode=install
 [ ! -f /etc/lalune-panel/server.env ] || mode=update

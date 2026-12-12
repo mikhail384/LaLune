@@ -76,4 +76,7 @@ if [ -r "$config" ]; then
     "$(printf '%s' "$password" | base64 -w0)" \
     "$(printf '%s' "$path" | base64 -w0)"
 fi
+if [ "${LALUNE_RECORD_MANAGEMENT:-}" = 1 ]; then
+  printf 'LALUNE_ROVS_ENDPOINT|%s|%s|%s\n' "$unit" "$peer" "$web"
+fi
 printf 'LALUNE_RESULT|%s|%s\n' "$action" "$web"
