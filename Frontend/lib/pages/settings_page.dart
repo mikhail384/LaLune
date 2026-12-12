@@ -32,6 +32,7 @@ import '../widgets/glass_card.dart';
 import '../widgets/input_row.dart';
 import '../widgets/openwrt_install_modal.dart';
 import '../widgets/server_install_dialog.dart';
+import '../api/server_ssh_install.dart';
 import '../widgets/server_ssh_dialog.dart';
 import '../state/server_install_job.dart';
 import '../widgets/saved_servers_dialog.dart';
@@ -503,10 +504,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (_panelTab)
         (_) => Consumer(builder: (context, ref, _) {
         final job = ref.watch(serverInstallJobProvider);
+        if (supportsSavedServers) ref.watch(savedServersProvider);
         return GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              FilledButton.icon(
+                onPressed: job.running ? null : () => chooseServerForInstall(context, SshServerProtocol.panel, ref: ref),
+                icon: const Icon(Icons.dashboard_outlined),
+                label: const Text('Установить LaLune Panel'),
+              ),
+              const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: job.running ? null : () => showServerInstallDialog(context),
                 icon: const Icon(Icons.dns_outlined),

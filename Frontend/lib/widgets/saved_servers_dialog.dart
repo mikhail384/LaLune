@@ -71,6 +71,7 @@ class _ServerTile extends StatefulWidget {
 
 class _ServerTileState extends State<_ServerTile> {
   bool _reveal = false;
+  bool _opening = false;
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +85,32 @@ class _ServerTileState extends State<_ServerTile> {
         if (!open && _reveal) setState(() => _reveal = false);
       },
       children: [
+        if (label == SshServerProtocol.panel.label)
+          TextButton.icon(
+            onPressed:
+                _opening
+                    ? null
+                    : () async {
+                      setState(() => _opening = true);
+                      try {
+                        await openPanelOverSsh(server);
+                      } catch (error) {
+                        if (context.mounted) {
+                          final message =
+                              error is StateError
+                                  ? error.message
+                                  : 'Не удалось открыть панель. Проверь SSH-доступ и проброс портов на VPS.';
+                          ScaffoldMessenger.of(
+                            context,
+                          ).showSnackBar(SnackBar(content: Text(message)));
+                        }
+                      } finally {
+                        if (mounted) setState(() => _opening = false);
+                      }
+                    },
+            icon: const Icon(Icons.open_in_new),
+            label: Text(_opening ? 'Подключение…' : 'Открыть панель по SSH'),
+          ),
         if (panel != null && panel.scheme == 'https' && panel.host == host) ...[
           SelectableText(panel.toString()),
           TextButton.icon(
@@ -115,7 +142,11 @@ class _ServerTileState extends State<_ServerTile> {
           ),
         if (_reveal) ...[
           if (server['password'] case final String password)
-            SelectableText('Пароль панели: $password'),
+            SelectableText(
+              label == SshServerProtocol.panel.label
+                  ? 'Токен панели: $password'
+                  : 'Пароль панели: $password',
+            ),
           if (server['tunnelPassword'] case final String password)
             SelectableText('Пароль подключения: $password'),
         ],
@@ -125,7 +156,9 @@ class _ServerTileState extends State<_ServerTile> {
                   ? null
                   : () => showServerSshDialog(
                     context,
-                    label == 'RoVS'
+                    label == SshServerProtocol.panel.label
+                        ? SshServerProtocol.panel
+                        : label == 'RoVS'
                         ? SshServerProtocol.rovs
                         : SshServerProtocol.tots,
                     host: host,

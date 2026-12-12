@@ -15,11 +15,35 @@ import 'point_dialog.dart';
 
 Future<void> chooseServerForInstall(
   BuildContext context,
-  SshServerProtocol protocol,
-) async {
+  SshServerProtocol protocol, {
+  WidgetRef? ref,
+}) async {
   if (!supportsSavedServers) {
     await showServerSshDialog(context, protocol);
     return;
+  }
+  if (protocol == SshServerProtocol.panel && ref != null) {
+    final servers = ref.read(savedServersProvider).valueOrNull;
+    final targets = <String, Map<String, dynamic>>{
+      for (final server in servers ?? <Map<String, dynamic>>[])
+        if (server['sshAccess'] case {
+          'fingerprint': final String pin,
+        } when pin.isNotEmpty)
+          '${server['sshUser']}@${server['host']}:${server['port']}': server,
+    };
+    if (targets.length == 1) {
+      final target = targets.values.single;
+      await showServerSshDialog(
+        context,
+        protocol,
+        host: target['host'] as String,
+        port: target['port'] as int,
+        login: target['sshUser'] as String,
+        access: target['sshAccess'] as Map<String, dynamic>,
+        autoStart: true,
+      );
+      return;
+    }
   }
   final selected = await showPointDialog<Map<String, dynamic>>(
     context: context,
@@ -92,6 +116,8 @@ Future<void> chooseServerForInstall(
     port: selected['port'] as int? ?? 22,
     login: selected['sshUser'] as String? ?? 'root',
     access: selected['sshAccess'] as Map<String, dynamic>?,
+    autoStart:
+        protocol == SshServerProtocol.panel && selected['sshAccess'] != null,
   );
 }
 
@@ -102,6 +128,7 @@ Future<void> showServerSshDialog(
   int port = 22,
   String login = 'root',
   Map<String, dynamic>? access,
+  bool autoStart = false,
 }) async {
   await showPointDialog<void>(
     context: context,
@@ -113,6 +140,7 @@ Future<void> showServerSshDialog(
           port: port,
           login: login,
           access: access,
+          autoStart: autoStart,
         ),
   );
 }
@@ -124,6 +152,7 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
     required this.port,
     required this.login,
     required this.access,
+    required this.autoStart,
   });
 
   final SshServerProtocol protocol;
@@ -131,6 +160,7 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
   final int port;
   final String login;
   final Map<String, dynamic>? access;
+  final bool autoStart;
 
   @override
   ConsumerState<_ServerSshDialog> createState() => _ServerSshDialogState();
@@ -153,6 +183,16 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
   String? _fingerprint;
   String? _error;
   ServerInstallResult? _result;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _install();
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -341,11 +381,7 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
       canPop: !_busy || _verified,
       child: GlassAlertDialog(
         scrollable: true,
-        title: Text(
-          widget.protocol == SshServerProtocol.rovs
-              ? 'Установка RoVS'
-              : 'Установка ToTS',
-        ),
+        title: Text('Установка ${widget.protocol.label}'),
         content:
             result != null
                 ? ServerInstallResultDetails(result: result)
@@ -506,8 +542,10 @@ class ServerInstallResultDetails extends StatelessWidget {
             : 'Сервер установлен. Служба запущена.',
         if (result.panel case final panel?) 'Панель: $panel',
         if (result.password case final password?) ...[
-          'Логин: ${result.panelUser ?? '—'}',
-          'Пароль панели: $password',
+          if (result.panelUser case final login?) 'Логин: $login',
+          result.panelUser == null
+              ? 'Токен панели: $password'
+              : 'Пароль панели: $password',
         ],
         if (result.tunnelPassword case final password?)
           'Пароль подключения: $password',

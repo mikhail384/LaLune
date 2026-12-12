@@ -31,12 +31,15 @@ Future<void> saveInstalledServer(
 }) async {
   if (!supportsSavedServers) return;
   final servers = [...await ref.read(savedServersProvider.future)];
-  final key = '${protocol.name}:$host:$port';
+  final key =
+      protocol == SshServerProtocol.panel
+          ? '${protocol.name}:$sshUser@$host:$port'
+          : '${protocol.name}:$host:$port';
   final index = servers.indexWhere((entry) => entry['key'] == key);
   final server = {
     if (index >= 0) ...servers[index],
     'key': key,
-    'protocol': protocol == SshServerProtocol.rovs ? 'RoVS' : 'ToTS',
+    'protocol': protocol.label,
     'host': host,
     'port': port,
     'sshUser': sshUser,
