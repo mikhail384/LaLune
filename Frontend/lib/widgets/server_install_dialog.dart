@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../api/server_ssh_install.dart';
 import 'glass_dialog.dart';
 import 'point_dialog.dart';
+import 'server_ssh_dialog.dart';
 
 const _csqttCommand = r'''(
   set -eu
@@ -55,13 +57,12 @@ enum _Protocol {
   ),
   rovs(
     'RoVS',
-    'Открой «Серверы» в приложении RoVS и укажи SSH-доступ к VPS.',
+    'Linux VPS с systemd, x64 или ARM64. Для установки понадобятся данные SSH.',
     'Endlad2/RoVS#установка-сервера-из-android',
   ),
   tots(
     'ToTS',
-    'Linux x64 с systemd. После первой установки укажи адрес VPS в '
-        'TOTS_PUBLIC_HOST в /etc/tots/server.env, затем запусти tots-server.service.',
+    'Linux VPS x64 с systemd. LaLune установит ToTS, укажет IPv4 сервера и запустит службу.',
     'Endlad2/ToTS',
     _totsCommand,
   ),
@@ -159,6 +160,11 @@ class _ServerInstallDialogState extends State<_ServerInstallDialog> {
   @override
   Widget build(BuildContext context) {
     final command = _protocol.command;
+    final ssh = switch (_protocol) {
+      _Protocol.rovs => SshServerProtocol.rovs,
+      _Protocol.tots => SshServerProtocol.tots,
+      _ => null,
+    };
     return GlassAlertDialog(
       title: const Text('Установка сервера'),
       scrollable: true,
@@ -198,7 +204,7 @@ class _ServerInstallDialogState extends State<_ServerInstallDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Закрыть'),
         ),
-        if (command != null)
+        if (command != null && ssh == null)
           TextButton(
             onPressed: _openInstructions,
             child: Text(
@@ -206,10 +212,25 @@ class _ServerInstallDialogState extends State<_ServerInstallDialog> {
             ),
           ),
         FilledButton.icon(
-          onPressed: command == null ? _openInstructions : _copyCommand,
-          icon: Icon(command == null ? Icons.open_in_new : Icons.copy_outlined),
+          onPressed:
+              ssh != null
+                  ? () => showServerSshDialog(context, ssh)
+                  : command == null
+                  ? _openInstructions
+                  : _copyCommand,
+          icon: Icon(
+            ssh != null
+                ? Icons.dns_outlined
+                : command == null
+                ? Icons.open_in_new
+                : Icons.copy_outlined,
+          ),
           label: Text(
-            command == null ? 'Открыть инструкцию' : 'Скопировать команду',
+            ssh != null
+                ? 'Установить по SSH'
+                : command == null
+                ? 'Открыть инструкцию'
+                : 'Скопировать команду',
           ),
         ),
       ],

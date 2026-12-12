@@ -13,6 +13,47 @@ import 'package:lalune/state/providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('server installation opens before selecting a profile', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final client = MockClient((request) async => http.Response(
+      switch (request.url.path) {
+        '/settings' => jsonEncode(Settings().toJson()),
+        '/configs' => '[]',
+        '/vk/token/state' => '{"hasToken":false}',
+        _ => '{}',
+      },
+      200,
+    ));
+    addTearDown(client.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        apiClientProvider.overrideWithValue(ApiClient(httpClient: client)),
+      ],
+      child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Основные настройки'), findsNothing);
+    await tester.tap(find.text('Установить сервер'));
+    await tester.pumpAndSettle();
+    expect(find.text('Установка сервера'), findsOneWidget);
+    expect(find.text('Скопировать команду'), findsOneWidget);
+    await tester.tap(find.text('CSQTT 2.5 / 2.1.9'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RoVS').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Установить по SSH'));
+    await tester.pumpAndSettle();
+    expect(find.text('Установка RoVS'), findsOneWidget);
+    expect(find.text('IPv4 VPS'), findsOneWidget);
+    expect(find.text('Логин SSH'), findsOneWidget);
+    expect(find.text('Войти по SSH-ключу'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('ToTS reads the Workspace profile and saves its worker share', (tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(800, 1400);

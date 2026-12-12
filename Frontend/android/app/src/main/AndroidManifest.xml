@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="1001009"
-    android:versionName="1.1.9"
+    android:versionCode="1001010"
+    android:versionName="1.1.10"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Сеть -->
