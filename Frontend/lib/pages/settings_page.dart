@@ -486,6 +486,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       configsProvider.select((state) => state.selected != null),
     );
     final items = <WidgetBuilder>[
+      (_) => GlassCard(
+        child: SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => showServerInstallDialog(context),
+            icon: const Icon(Icons.dns_outlined),
+            label: const Text('Установить сервер'),
+          ),
+        ),
+      ),
+      (_) => const SizedBox(height: 18),
       if (!hasConfig) ...[
         (_) => _sectionTitle('Аккаунт ВКонтакте'),
         (_) => GlassCard(
@@ -1684,15 +1695,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         }),
         const SizedBox(height: 14),
         const Divider(height: 1),
-        const SizedBox(height: 14),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: () => showServerInstallDialog(context),
-            icon: const Icon(Icons.dns_outlined),
-            label: const Text('Установить сервер'),
-          ),
-        ),
         const SizedBox(height: 14),
         Text('РОУТЕРЫ',
             style: TextStyle(
