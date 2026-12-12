@@ -385,6 +385,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def json_body(self):
+        if self.headers.get_content_type() != "application/json":
+            raise PanelError(HTTP.UNSUPPORTED_MEDIA_TYPE, "Ожидается application/json")
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_BODY:
@@ -423,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
                 root = self.server.web
                 file = (root / path.lstrip("/")).resolve() if path != "/" else root / "index.html"
                 if file.is_relative_to(root) and file.is_file():
-                    content_type = {".js": "text/javascript", ".wasm": "application/wasm"}.get(file.suffix)
+                    content_type = {".js": "text/javascript", ".wasm": "application/wasm", ".webmanifest": "application/manifest+json"}.get(file.suffix)
                     return self.send(HTTP.OK, file.read_bytes(), content_type or mimetypes.guess_type(file)[0] or "application/octet-stream")
             raise PanelError(HTTP.NOT_FOUND, "Страница не найдена")
         except PanelError as error:
