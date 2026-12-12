@@ -60,80 +60,112 @@ class _LogsPageState extends ConsumerState<LogsPage> {
     _scroll.dispose();
     super.dispose();
   }
-  Future<void> _shareFullLogs(LogsState logs, List<DigestEntry> digest) async {
+  Future<void> _exportFullLogs(
+    LogsState logs,
+    List<DigestEntry> digest,
+    List<String> installationLogs, {
+    bool save = false,
+  }) async {
     if (_sharing) return;
-setState(() => _sharing = true);
-try {
-final api = ref.read(apiClientProvider);
-final report = StringBuffer();
-report.writeln('=== LALUNE FULL DIAGNOSTIC LOG ===');
-report.writeln('Time: ${DateTime.now().toIso8601String()}');
-report.writeln('OS: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
-report.writeln('API: ${api.host}:${api.port}');
-report.writeln();
-  report.writeln('=== API /vpn/status ===');
-try {
-final status = await api.getJson('/vpn/status');
-report.writeln(const JsonEncoder.withIndent('  ').convert(status));
-} catch (e) {
-report.writeln('error: $e');
-}
-report.writeln();
-report.writeln('=== SHORT DIGEST ===');
-if (digest.isEmpty) {
-report.writeln('(пусто)');
-} else {
-for (final e in digest) {
-final rep = e.showRepeat ? ' ×${e.count}' : '';
-final at = e.time.isEmpty ? '' : '${e.time} ';
-report.writeln('$at${_levelMark(e.level)} ${e.text}$rep');
-}
-}
-report.writeln();
-  report.writeln();
-  report.writeln('=== BACKEND & CORE LOGS (ALL) ===');
-try {
-final tail = await api.getJsonList('/logs/tail', query: {'lines': '5000', 'source': 'all'});
-for (final item in tail) {
-if (item is Map) {
-final t = (item['time'] ?? item['ts'] ?? '').toString();
-final l = (item['line'] ?? item['text'] ?? item['msg'] ?? item.toString()).toString();
-report.writeln(t.isNotEmpty ? '[$t] $l' : l);
-} else {
-report.writeln(item.toString());
-}
-}
-} catch (e) {
-for (var i = 0; i < logs.allLines.length; i++) {
-final t = i < logs.allTimes.length && logs.allTimes[i].isNotEmpty ? '[${logs.allTimes[i]}] ' : '';
-report.writeln('$t${logs.allLines[i]}');
-}
-}
-report.writeln();
-report.writeln('=== OPENWRT INSTALL & ROUTER DIAGNOSTICS ===');
-final owrt = await OpenWrtDiagnosticStore.load();
-if (owrt != null && owrt.log.isNotEmpty) {
-report.writeln('savedAt: ${owrt.savedAt}');
-report.writeln(owrt.log);
-} else {
-report.writeln('(нет сохранённых логов установки OpenWRT)');
-}
-await shareLogAsTxtFile(
-content: report.toString(),
-prefix: 'lalune_full_log',
-subject: 'LaLune full diagnostic log',
-);
-} catch (e) {
-if (mounted) {
-ScaffoldMessenger.of(context).showSnackBar(
-SnackBar(content: Text('Не удалось экспортировать лог: $e')),
-);
-}
-} finally {
-if (mounted) setState(() => _sharing = false);
-}
+    setState(() => _sharing = true);
+    try {
+      final api = ref.read(apiClientProvider);
+      final report = StringBuffer();
+      report.writeln('=== LALUNE FULL DIAGNOSTIC LOG ===');
+      report.writeln('Time: ${DateTime.now().toIso8601String()}');
+      report.writeln(
+        'OS: ${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      );
+      report.writeln('API: ${api.host}:${api.port}');
+      report.writeln();
+      report.writeln('=== API /vpn/status ===');
+      try {
+        final status = await api.getJson('/vpn/status');
+        report.writeln(const JsonEncoder.withIndent('  ').convert(status));
+      } catch (e) {
+        report.writeln('error: $e');
+      }
+      report.writeln();
+      report.writeln('=== SHORT DIGEST ===');
+      if (digest.isEmpty) {
+        report.writeln('(пусто)');
+      } else {
+        for (final e in digest) {
+          final rep = e.showRepeat ? ' ×${e.count}' : '';
+          final at = e.time.isEmpty ? '' : '${e.time} ';
+          report.writeln('$at${_levelMark(e.level)} ${e.text}$rep');
+        }
+      }
+      report.writeln();
+      report.writeln();
+      report.writeln('=== BACKEND & CORE LOGS (ALL) ===');
+      try {
+        final tail = await api.getJsonList(
+          '/logs/tail',
+          query: {'lines': '5000', 'source': 'all'},
+        );
+        for (final item in tail) {
+          if (item is Map) {
+            final t = (item['time'] ?? item['ts'] ?? '').toString();
+            final l =
+                (item['line'] ?? item['text'] ?? item['msg'] ?? item.toString())
+                    .toString();
+            report.writeln(t.isNotEmpty ? '[$t] $l' : l);
+          } else {
+            report.writeln(item.toString());
+          }
+        }
+      } catch (e) {
+        for (var i = 0; i < logs.allLines.length; i++) {
+          final t =
+              i < logs.allTimes.length && logs.allTimes[i].isNotEmpty
+                  ? '[${logs.allTimes[i]}] '
+                  : '';
+          report.writeln('$t${logs.allLines[i]}');
+        }
+      }
+      report.writeln();
+      report.writeln('=== OPENWRT INSTALL & ROUTER DIAGNOSTICS ===');
+      final owrt = await OpenWrtDiagnosticStore.load();
+      if (owrt.log.isNotEmpty) {
+        report.writeln('savedAt: ${owrt.savedAt}');
+        report.writeln(owrt.log);
+      } else {
+        report.writeln('(нет сохранённых логов установки OpenWRT)');
+      }
+      report.writeln();
+      report.writeln('=== УСТАНОВКА СЕРВЕРА ПО SSH ===');
+      for (final line in installationLogs) {
+        report.writeln(line);
+      }
+      if (save) {
+        final saved = await saveLogAsTxtFile(
+          content: report.toString(),
+          prefix: 'lalune_full_log',
+        );
+        if (saved && mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Лог сохранён')));
+        }
+      } else {
+        await shareLogAsTxtFile(
+          content: report.toString(),
+          prefix: 'lalune_full_log',
+          subject: 'LaLune full diagnostic log',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось экспортировать лог: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
-  
+
   @override
   Widget build(BuildContext context) {
     final backendLogs = ref.watch(logsProvider);
@@ -178,11 +210,18 @@ if (mounted) setState(() => _sharing = false);
                     onSelected: (v) => setState(() => _detailed = v),
                     visualDensity: VisualDensity.compact,
                   ),
-IconButton(
-onPressed: _sharing ? null : () => _shareFullLogs(logs, digest),
-tooltip: 'Поделиться логом (.txt)',
-icon: const Icon(Icons.share_outlined, size: 20),
-),
+                  PopupMenuButton<bool>(
+                    enabled: !_sharing,
+                    tooltip: 'Экспорт лога',
+                    icon: const Icon(Icons.download_outlined, size: 20),
+                    onSelected: (save) => _exportFullLogs(
+                      backendLogs, digest, installLogs, save: save,
+                    ),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: true, child: Text('Сохранить лог (.txt)')),
+                      PopupMenuItem(value: false, child: Text('Поделиться логом (.txt)')),
+                    ],
+                  ),
                   IconButton(
                     onPressed: logs.lines.isEmpty
                         ? null
