@@ -9,8 +9,91 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/server_ssh_install.dart';
 import '../state/server_install_job.dart';
+import '../state/saved_servers.dart';
 import 'glass_dialog.dart';
 import 'point_dialog.dart';
+
+Future<void> chooseServerForInstall(
+  BuildContext context,
+  SshServerProtocol protocol,
+) async {
+  if (!supportsSavedServers) {
+    await showServerSshDialog(context, protocol);
+    return;
+  }
+  final selected = await showPointDialog<Map<String, dynamic>>(
+    context: context,
+    builder:
+        (context) => Consumer(
+          builder: (context, ref, _) {
+            return GlassAlertDialog(
+              title: const Text('Выбрать VPS'),
+              scrollable: true,
+              content: ref
+                  .watch(savedServersProvider)
+                  .when(
+                    loading: () => const LinearProgressIndicator(),
+                    error:
+                        (_, _) => const Text(
+                          'Не удалось прочитать сохранённые серверы.',
+                        ),
+                    data: (servers) {
+                      final targets = <String, Map<String, dynamic>>{};
+                      for (final server in servers) {
+                        final key =
+                            '${server['sshUser']}@${server['host']}:${server['port']}';
+                        if (!targets.containsKey(key) ||
+                            server['sshAccess'] != null) {
+                          targets[key] = server;
+                        }
+                      }
+                      return targets.isEmpty
+                          ? const Text(
+                            'Добавь первый VPS и сохрани SSH-доступ для следующих установок.',
+                          )
+                          : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final target in targets.entries)
+                                ListTile(
+                                  title: Text(target.key),
+                                  subtitle: Text(
+                                    target.value['sshAccess'] == null
+                                        ? 'Один раз укажи SSH-доступ'
+                                        : 'SSH-доступ сохранён',
+                                  ),
+                                  onTap:
+                                      () =>
+                                          Navigator.pop(context, target.value),
+                                ),
+                            ],
+                          );
+                    },
+                  ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Назад'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, <String, dynamic>{}),
+                  child: const Text('Новый VPS'),
+                ),
+              ],
+            );
+          },
+        ),
+  );
+  if (!context.mounted || selected == null) return;
+  await showServerSshDialog(
+    context,
+    protocol,
+    host: selected['host'] as String? ?? '',
+    port: selected['port'] as int? ?? 22,
+    login: selected['sshUser'] as String? ?? 'root',
+    access: selected['sshAccess'] as Map<String, dynamic>?,
+  );
+}
 
 Future<void> showServerSshDialog(
   BuildContext context,
@@ -18,6 +101,7 @@ Future<void> showServerSshDialog(
   String host = '',
   int port = 22,
   String login = 'root',
+  Map<String, dynamic>? access,
 }) async {
   await showPointDialog<void>(
     context: context,
@@ -28,6 +112,7 @@ Future<void> showServerSshDialog(
           host: host,
           port: port,
           login: login,
+          access: access,
         ),
   );
 }
@@ -38,12 +123,14 @@ class _ServerSshDialog extends ConsumerStatefulWidget {
     required this.host,
     required this.port,
     required this.login,
+    required this.access,
   });
 
   final SshServerProtocol protocol;
   final String host;
   final int port;
   final String login;
+  final Map<String, dynamic>? access;
 
   @override
   ConsumerState<_ServerSshDialog> createState() => _ServerSshDialogState();
@@ -62,6 +149,8 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
   bool _useKey = false;
   bool _busy = false;
   bool _verified = false;
+  bool _saveAccess = true;
+  String? _fingerprint;
   String? _error;
   ServerInstallResult? _result;
 
@@ -108,6 +197,13 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
 
   Future<bool> _verifyHost(String algorithm, String fingerprint) async {
     if (!mounted) return false;
+    final pinned = widget.access?['fingerprint'] as String?;
+    if (pinned != null) {
+      if (pinned != fingerprint) return false;
+      _fingerprint = fingerprint;
+      setState(() => _verified = true);
+      return true;
+    }
     final accepted =
         await showPointDialog<bool>(
           context: context,
@@ -131,33 +227,54 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
               ),
         ) ??
         false;
-    if (mounted && accepted) setState(() => _verified = true);
+    if (mounted && accepted) {
+      _fingerprint = fingerprint;
+      setState(() => _verified = true);
+    }
     return accepted;
   }
 
   Future<void> _install() async {
-    if (_busy || !_form.currentState!.validate()) return;
-    if (_useKey && _key == null) {
+    final saved = widget.access;
+    if (_busy || (saved == null && !_form.currentState!.validate())) return;
+    if (saved == null && _useKey && _key == null) {
       setState(() => _error = 'Выбери файл приватного SSH-ключа.');
       return;
     }
     setState(() {
       _busy = true;
       _verified = false;
+      _fingerprint = null;
       _error = null;
     });
     try {
       final job = ref.read(serverInstallJobProvider.notifier);
+      final key =
+          saved != null
+              ? saved['privateKey'] as String?
+              : _useKey
+              ? _key
+              : null;
+      final passphrase =
+          saved != null ? saved['passphrase'] as String? : _passphrase.text;
+      final password =
+          saved != null
+              ? saved['password'] as String? ?? ''
+              : _useKey
+              ? ''
+              : _password.text;
+      final sudo = saved != null ? saved['sudo'] as String? ?? '' : _sudo.text;
+      final keepAccess = saved != null || _saveAccess;
       final result = await job.run(
         (progress) => installServerOverSsh(
           protocol: widget.protocol,
           host: _host.text.trim(),
           port: int.parse(_port.text.trim()),
           username: _login.text.trim(),
-          password: _password.text,
-          privateKey: _useKey ? _key : null,
-          passphrase: _passphrase.text.isEmpty ? null : _passphrase.text,
-          sudoPassword: _sudo.text,
+          password: password,
+          privateKey: key,
+          passphrase: passphrase?.isEmpty == true ? null : passphrase,
+          sudoPassword: sudo,
           verifyHost: _verifyHost,
           onProgress: progress,
         ),
@@ -167,6 +284,18 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
           port: int.parse(_port.text.trim()),
           sshUser: _login.text.trim(),
         ),
+        sshAccess:
+            () =>
+                keepAccess && _fingerprint != null
+                    ? {
+                      'fingerprint': _fingerprint!,
+                      if (key != null) 'privateKey': key,
+                      if (passphrase?.isNotEmpty == true)
+                        'passphrase': passphrase!,
+                      if (password.isNotEmpty) 'password': password,
+                      if (sudo.isNotEmpty) 'sudo': sudo,
+                    }
+                    : null,
       );
       if (mounted && result != null) {
         _password.clear();
@@ -220,6 +349,19 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
         content:
             result != null
                 ? ServerInstallResultDetails(result: result)
+                : widget.access != null
+                ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${widget.login}@${widget.host}:${widget.port}'),
+                    if (_busy) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(value: job.percent / 100),
+                      Text('${job.percent}% · ${job.status}'),
+                    ],
+                    if (_error case final error?) Text(error),
+                  ],
+                )
                 : Form(
                   key: _form,
                   child: Column(
@@ -301,6 +443,20 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
                                     ? 'Пароль должен быть в одной строке'
                                     : null,
                       ),
+                      if (supportsSavedServers)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Сохранить SSH-доступ на этом устройстве',
+                          ),
+                          value: _saveAccess,
+                          onChanged:
+                              _busy
+                                  ? null
+                                  : (value) => setState(
+                                    () => _saveAccess = value ?? false,
+                                  ),
+                        ),
                       if (_busy) ...[
                         LinearProgressIndicator(value: job.percent / 100),
                         Text('${job.percent}% · ${job.status}'),
@@ -324,7 +480,11 @@ class _ServerSshDialogState extends ConsumerState<_ServerSshDialog> {
           if (result == null)
             FilledButton(
               onPressed: _busy ? null : _install,
-              child: const Text('Подключиться и установить'),
+              child: Text(
+                widget.access == null
+                    ? 'Подключиться и установить'
+                    : 'Установить',
+              ),
             ),
         ],
       ),

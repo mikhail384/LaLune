@@ -132,7 +132,7 @@ class _ServerTileState extends State<_ServerTile> {
                     port: server['port'] as int,
                     login: server['sshUser'] as String,
                   ),
-          child: const Text('Подключиться по SSH'),
+          child: const Text('Настроить SSH-доступ'),
         ),
       ],
     );

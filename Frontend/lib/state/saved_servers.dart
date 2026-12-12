@@ -27,6 +27,7 @@ Future<void> saveInstalledServer(
   required int port,
   required String sshUser,
   required ServerInstallResult result,
+  Map<String, String>? sshAccess,
 }) async {
   if (!supportsSavedServers) return;
   final servers = [...await ref.read(savedServersProvider.future)];
@@ -39,6 +40,7 @@ Future<void> saveInstalledServer(
     'host': host,
     'port': port,
     'sshUser': sshUser,
+    if (sshAccess != null) 'sshAccess': sshAccess,
     if (result.panel case final value?) 'panel': value,
     if (result.panelUser case final value?) 'panelUser': value,
     if (result.password case final value?) 'password': value,
@@ -48,6 +50,16 @@ Future<void> saveInstalledServer(
     servers[index] = server;
   } else {
     servers.add(server);
+  }
+  if (sshAccess != null) {
+    for (var i = 0; i < servers.length; i++) {
+      final entry = servers[i];
+      if (entry['host'] == host &&
+          entry['port'] == port &&
+          entry['sshUser'] == sshUser) {
+        servers[i] = {...entry, 'sshAccess': sshAccess};
+      }
+    }
   }
   await _channel.invokeMethod<void>('writeSavedServers', {
     'servers': jsonEncode(servers),

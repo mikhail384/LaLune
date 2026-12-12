@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import 'dart:async';
+import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -45,6 +47,7 @@ class ServerInstallJob extends StateNotifier<ServerInstallState> {
     Future<ServerInstallResult> Function(void Function(String, int?)) install, {
     ({SshServerProtocol protocol, String host, int port, String sshUser})?
     server,
+    Map<String, String>? Function()? sshAccess,
   }) async {
     if (state.running) return null;
     state = const ServerInstallState(running: true, status: 'Подготовка');
@@ -65,6 +68,7 @@ class ServerInstallJob extends StateNotifier<ServerInstallState> {
             port: server.port,
             sshUser: server.sshUser,
             result: result,
+            sshAccess: sshAccess?.call(),
           );
           _report('Сервер сохранён в настройках', null);
         } catch (_) {
@@ -86,6 +90,14 @@ class ServerInstallJob extends StateNotifier<ServerInstallState> {
     } catch (error) {
       final message = switch (error) {
         FormatException() => 'Проверь формат SSH-ключа и его пароль.',
+        SSHKeyDecodeError() => 'Не удалось прочитать SSH-ключ или его пароль.',
+        SSHHostkeyError() =>
+          'Ключ сервера SSH не совпал или подтверждение отменено.',
+        SSHAuthError() =>
+          'Сервер отклонил вход по SSH. Проверь логин и данные входа.',
+        SocketException() || SSHSocketError() =>
+          'Не удалось подключиться к SSH. Проверь IP, порт и доступность сервера.',
+        TimeoutException() => 'Сервер не ответил за отведённое время.',
         StateError(:final message) => message,
         PlatformException(:final message) =>
           message ?? 'Не удалось запустить установку.',

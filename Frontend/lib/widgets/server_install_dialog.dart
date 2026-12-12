@@ -214,7 +214,7 @@ class _ServerInstallDialogState extends State<_ServerInstallDialog> {
         FilledButton.icon(
           onPressed:
               ssh != null
-                  ? () => showServerSshDialog(context, ssh)
+                  ? () => chooseServerForInstall(context, ssh)
                   : command == null
                   ? _openInstructions
                   : _copyCommand,
