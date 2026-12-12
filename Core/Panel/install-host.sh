@@ -26,6 +26,7 @@ cp -a "$web/." "$app/web/"
 chmod -R a+rX "$app/web"
 python3 -m venv "$app/venv"
 "$app/venv/bin/pip" install -r "$dir/server/requirements.txt"
+chmod -R a+rX "$app/venv"
 envfile=/etc/lalune-panel/server.env
 if [ ! -e "$envfile" ]; then
   printf 'PANEL_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$envfile"
