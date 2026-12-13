@@ -233,9 +233,13 @@ final _workerCounts = RegExp(r'\b(workers(?:_\w+)?)=(\d+)\b');
 final _workerProvider = RegExp(r'\bprovider="?([\w-]+)"?');
 final _turnCode = RegExp(r'\bTURN\b.*?\b(486|508|441)\b', caseSensitive: false);
 final _workerNoise = RegExp(
-  r'^worker (?:connecting|connected|reconnecting)\b',
+  r'^worker (?:connecting|reconnecting)\b',
   caseSensitive: false,
 );
+final _workerReady = RegExp(r'^worker connected\b', caseSensitive: false);
+final _totsTun = RegExp(r'^\[VPN\] ToTS TUN connected; .*\bMTU=(\d+)\b');
+final _totsTraffic = RegExp(r'\btun_(rx|tx)_mb=(\d+(?:\.\d+)?)\b');
+
 final _workerFailed = RegExp(
   r'^worker connection failed\b',
   caseSensitive: false,
@@ -261,7 +265,17 @@ String? summarizeTotsStatus(String message) {
   ];
   final total = target == null || target == '0' ? active : '$active/$target';
   final detail = providers.isEmpty ? '' : ' · ${providers.join(' · ')}';
-  return 'Воркеры ToTS $total$detail';
+  final traffic = {
+    for (final match in _totsTraffic.allMatches(message))
+      match.group(1)!: double.parse(match.group(2)!),
+  };
+  final rx = traffic['rx'];
+  final tx = traffic['tx'];
+  final usage =
+      rx != null && tx != null
+          ? ' · трафик ядра: ↓ ${rx.toStringAsFixed(2)} / ↑ ${tx.toStringAsFixed(2)} МБ'
+          : '';
+  return 'Воркеры ToTS $total$usage$detail';
 }
 
 /// Сворачивает сырые строки в короткий список (старые → новые).
@@ -322,6 +336,15 @@ List<DigestEntry> digestLogs(
       connection++;
       stats = null;
     }
+    final tun = _totsTun.firstMatch(s);
+    if (tun != null) {
+      emit(
+        'tots:$connection:tun',
+        DigestLevel.info,
+        'ToTS TUN MTU=${tun.group(1)}',
+      );
+      continue;
+    }
     final trace = totsTracingPrefix(s);
     if (trace != null) {
       final message = trace.input.substring(trace.end);
@@ -342,6 +365,18 @@ List<DigestEntry> digestLogs(
       };
       final text = message.replaceAll(RegExp(r'\s+'), ' ').trim();
       if (_workerNoise.hasMatch(text)) continue;
+      if (_workerReady.hasMatch(text)) {
+        final provider = _workerProvider.firstMatch(text)?.group(1);
+        final name =
+            _totsProviderNames[provider?.replaceAll('-', '_')] ?? provider;
+        final label = name == null ? '' : ' · $name';
+        emit(
+          'tots:$connection:ready:$provider',
+          DigestLevel.ok,
+          'Потоки готовы: {n}$label',
+        );
+        continue;
+      }
       if (_workerFailed.hasMatch(text)) {
         final provider = _workerProvider.firstMatch(text)?.group(1);
         final name =

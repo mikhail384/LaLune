@@ -16,6 +16,22 @@ void main() {
     expect(entries.last.text, 'Воркеры ToTS 50/50 · VK Workspace 25 · MAX 25');
   });
 
+  test('ToTS summary shows core traffic, tunnel MTU and ready streams', () {
+    final entries = digestLogs([
+      '[CORE] INFO tots_android::workers: worker connected worker=1 provider="max"',
+      '[CORE] INFO tots_android::workers: worker connected worker=2 provider="max"',
+      '[VPN] ToTS TUN connected; IP=10.0.0.1 MTU=1200',
+      '[CORE] INFO tots_android::workers: ToTS status '
+          'tun_rx_mb=2.25 tun_tx_mb=1.5 workers=2 workers_target=3 workers_max=2',
+    ]);
+    expect(entries.map((entry) => entry.text), [
+      'Потоки готовы: 2 · MAX',
+      'ToTS TUN MTU=1200',
+      'Воркеры ToTS 2/3 · трафик ядра: ↓ 2.25 / ↑ 1.50 МБ · MAX 2',
+    ]);
+    expect(entries.first.level, DigestLevel.ok);
+  });
+
   test('ToTS groups interleaved worker failures by provider and reason', () {
     const prefix = '[CORE] 2026-12-13T11:47:57Z';
     final lines = [
