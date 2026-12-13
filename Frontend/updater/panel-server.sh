@@ -15,8 +15,8 @@ flock -n 9 || { echo 'Панель уже устанавливается.'; exit
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 echo 'LALUNE_PROGRESS|30|Скачиваем LaLune Panel…'
-curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-9/LaLune-Panel-vps-preview-9.tar.gz' -o "$work/panel.tar.gz"
-printf '%s  %s\n' 'e2e7f886f4b153fbe63ef6b58eb635d4593e0bd038726ac670fefbe9785db9f9' "$work/panel.tar.gz" | sha256sum -c
+curl -fLsS --proto '=https' --max-time 240 --retry 2 'https://github.com/mikhail384/LaLune1/releases/download/lalune-panel-preview-10/LaLune-Panel-vps-preview-10.tar.gz' -o "$work/panel.tar.gz"
+printf '%s  %s\n' '8343237646be0a2c45f2773bd459e7953af04befb8311f1629f83613e3aaa0cc' "$work/panel.tar.gz" | sha256sum -c
 tar -xzf "$work/panel.tar.gz" -C "$work"
 mode=install
 [ ! -f /etc/lalune-panel/server.env ] || mode=update
@@ -29,6 +29,7 @@ curl -fsS --retry 5 --retry-connrefused --max-time 5 "http://127.0.0.1:$LALUNE_P
   python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status": "ok"}'
 if [ -n "${LALUNE_PANEL_NAME:-}" ]; then
   configure_https
+  bash "$work/LaLune-Panel/install-login.sh"
 else
   token=$(sed -n 's/^PANEL_TOKEN=//p' /etc/lalune-panel/server.env)
   [ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }

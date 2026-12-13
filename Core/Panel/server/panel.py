@@ -3,6 +3,8 @@ import base64
 import contextlib
 import datetime as dt
 import hmac
+import hashlib
+from http.cookies import SimpleCookie, CookieError
 import html
 import io
 import ipaddress
@@ -16,6 +18,7 @@ import sqlite3
 import ssl
 import socket
 import threading
+import time
 import urllib.error
 import urllib.parse as url
 import urllib.request
@@ -32,7 +35,8 @@ FIELDS = {
     "ToTS": ("url", "token", "provider", "providerData"),
     "Jorey": ("url", "token", "wss", "https", "tlsName", "caPem"),
 }
-SECRET_FIELDS = {"token", "providerData"}
+SECRET_FIELDS = {"token", "providerData", "wbSession"}
+TOTS_PROVIDERS = frozenset(("vk", "vk-workspace", "jazz", "ya-docs", "mail-docs", "wb-chat", "max", "cups", "telemost"))
 NOW = lambda: dt.datetime.now(dt.timezone.utc)
 MAX_BODY = 128 * 1024
 
@@ -122,6 +126,43 @@ def normalized_settings(protocol, data, old):
             address(clean[key])
         if "-----BEGIN CERTIFICATE-----" not in clean["caPem"]:
             bad("Укажите доверенный CA в формате PEM")
+    if protocol == "ToTS":
+        patch = data.get("providerPatch", {})
+        if not isinstance(patch, dict) or any(key not in TOTS_PROVIDERS or not isinstance(value, dict) for key, value in patch.items()):
+            bad("Некорректные данные провайдера ToTS")
+        # A blank form leaves other saved providers untouched.
+        if patch:
+            clean["providerData"] = {**clean["providerData"], **patch}
+        options = data.get("providerUi", old.get("providerUi", {}))
+        if not isinstance(options, dict) or any(
+            name not in TOTS_PROVIDERS or not isinstance(value, dict)
+            or type(value.get("enabled")) is not bool
+            or type(value.get("share")) is not int or not 0 <= value["share"] <= 100
+            for name, value in options.items()
+        ):
+            bad("Некорректные настройки провайдеров")
+        clean["providerUi"] = options
+        session = data.get("wbSession", old.get("wbSession", ""))
+        if session:
+            try:
+                if not isinstance(session, str) or len(session.encode()) > 65536:
+                    raise ValueError()
+                account = json.loads(session)
+                if not isinstance(account, dict) or account.get("version") != 1:
+                    raise ValueError()
+                account_id = account.get("user_id")
+                access = account.get("access_token")
+                if not isinstance(account_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", account_id) or account_id in (".", ".."):
+                    raise ValueError()
+                if not isinstance(access, str) or not re.fullmatch(r"[!-~]+", access):
+                    raise ValueError()
+                validation_key = account.get("validation_key")
+                if validation_key is not None and (not isinstance(validation_key, str) or not re.fullmatch(r"[!-~]+", validation_key)):
+                    raise ValueError()
+            except (ValueError, TypeError):
+                bad("Некорректный файл .wb-session")
+            clean["wbAccount"] = account_id
+            clean["wbSession"] = session
     return clean
 
 
@@ -163,11 +204,20 @@ def provision(protocol, settings, name, expires):
     if protocol == "ToTS":
         identity = str(uuid.uuid4())
         days = validity_days(expires)
-        result = upstream(settings, "/v1/configs", {
+        provider_data = settings["providerData"]
+        request = {
             "device_id": identity, "password": secrets.token_hex(24),
-            "provider": settings["provider"], "provider_data": settings["providerData"],
+            "provider": settings["provider"], "provider_data": provider_data,
             "valid_days": days,
-        })
+        }
+        wb = provider_data.get("wb-chat")
+        if isinstance(wb, dict) and settings.get("wbSession"):
+            wb = {**wb}
+            if wb.get("server_user_id", settings["wbAccount"]) == settings["wbAccount"]:
+                wb["server_user_id"] = settings["wbAccount"]
+                request["provider_data"] = {**provider_data, "wb-chat": wb}
+                request["wb_chat_server_session"] = settings["wbSession"]
+        result = upstream(settings, "/v1/configs", request)
         link = result.get("uri")
         if not isinstance(link, str) or not re.fullmatch(r"tots://[A-Za-z0-9_-]+={0,2}", link):
             with contextlib.suppress(PanelError):
@@ -262,7 +312,7 @@ def configure_installed_core(database, protocol, detected):
             saved.setdefault("provider", "telemost")
             saved.setdefault("providerData", {})
         if protocol in FIELDS:
-            saved = normalized_settings(protocol, saved, {})
+            saved = normalized_settings(protocol, saved, saved)
         if protocol == "RoVS":
             clients = upstream(saved, "/api/clients", method="GET", expect_list=True, timeout=8)
             if not isinstance(clients, list):
@@ -333,6 +383,18 @@ def provider_settings(db, protocol, settings, body):
             bad("Данные провайдера должны быть JSON-объектом")
         values = {"provider": text(provider, "Провайдер", 80), "providerData": data}
         result.update(values)
+    if protocol == "ToTS" and not picked and "provider_options" not in body:
+        flags = settings.get("providerUi", {})
+        if flags:
+            result["providerData"] = {
+                key: value for key, value in settings.get("providerData", {}).items()
+                if flags.get(key, {}).get("enabled", True)
+            }
+            for key in ("vk-workspace", "max"):
+                if flags.get(key, {}).get("enabled"):
+                    result["providerData"].setdefault(key, {})
+            if flags.get("wb-chat", {}).get("enabled") and settings.get("wbSession"):
+                result["providerData"].setdefault("wb-chat", {})
     label = body.get("preset_label")
     if label:
         label = text(label, "Название набора", 80)
@@ -415,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
         # Paths include subscription bearer secrets.
         pass
 
-    def send(self, status, data, content_type="application/json"):
+    def send(self, status, data, content_type="application/json", *, cookie=None):
         if content_type == "application/json" and not isinstance(data, bytes):
             data = json.dumps(data, ensure_ascii=False).encode()
         elif isinstance(data, str):
@@ -423,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -452,15 +516,69 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self.dispatch("PUT")
 
+    def session_value(self):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookies["lalune_session"].value if "lalune_session" in cookies else ""
+
+    def authenticated(self):
+        token = self.headers.get("Authorization", "").encode()
+        if hmac.compare_digest(token, self.server.authorization):
+            return True
+        value = self.session_value()
+        with self.server.auth_lock:
+            return self.server.sessions.get(value, 0) > time.monotonic()
+
+    def login(self):
+        if not self.server.login_hash:
+            raise PanelError(HTTP.NOT_FOUND, "Вход по паролю не настроен")
+        data = self.json_body()
+        user = data.get("username")
+        password = data.get("password")
+        if not isinstance(user, str) or not isinstance(password, str) or len(password) > 256:
+            bad("Укажите логин и пароль")
+        now = time.monotonic()
+        with self.server.auth_lock:
+            self.server.attempts = [attempt for attempt in self.server.attempts if attempt > now - 60]
+            if len(self.server.attempts) >= 12:
+                raise PanelError(HTTP.TOO_MANY_REQUESTS, "Попробуйте войти через минуту")
+            self.server.attempts.append(now)
+        salt, wanted = self.server.login_hash.split(":", 1)
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 310_000).hex()
+        if user != "admin" or not hmac.compare_digest(digest, wanted):
+            raise PanelError(HTTP.UNAUTHORIZED, "Неверный логин или пароль")
+        duration = 8 * 60 * 60
+        value = secrets.token_urlsafe(32)
+        with self.server.auth_lock:
+            self.server.sessions = {key: expiry for key, expiry in self.server.sessions.items() if expiry > now}
+            if len(self.server.sessions) >= 64:
+                self.server.sessions.pop(next(iter(self.server.sessions)))
+            self.server.sessions[value] = now + duration
+            self.server.attempts.clear()
+        return self.send(HTTP.OK, {"ok": True}, cookie=f"lalune_session={value}; Path=/; Max-Age={duration}; HttpOnly; Secure; SameSite=Strict")
+
     def dispatch(self, method):
         path = url.urlsplit(self.path).path
         try:
             if path == "/health" and method == "GET":
                 return self.send(HTTP.OK, {"status": "ok"})
+            if path == "/api/auth/mode" and method == "GET":
+                return self.send(HTTP.OK, {"password": bool(self.server.login_hash)})
+            if path == "/api/auth/login" and method == "POST":
+                return self.login()
             if path.startswith("/api/"):
-                token = self.headers.get("Authorization", "").encode()
-                if not hmac.compare_digest(token, self.server.authorization):
-                    raise PanelError(HTTP.UNAUTHORIZED, "Введите токен панели")
+                if not self.authenticated():
+                    raise PanelError(HTTP.UNAUTHORIZED, "Войдите в панель")
+                if path == "/api/auth/session" and method == "GET":
+                    return self.send(HTTP.OK, {"ok": True})
+                if path == "/api/auth/logout" and method == "POST":
+                    self.json_body()
+                    with self.server.auth_lock:
+                        self.server.sessions.pop(self.session_value(), None)
+                    return self.send(HTTP.OK, {"ok": True}, cookie="lalune_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
                 with contextlib.closing(connect(self.server.database)) as db, db:
                     status, payload = self.api(db, path, method)
                 return self.send(status, payload)
@@ -563,7 +681,11 @@ class Handler(BaseHTTPRequestHandler):
             }
         if path.startswith("/api/settings/") and method == "PUT":
             protocol = path.rsplit("/", 1)[-1]
-            clean = normalized_settings(protocol, self.json_body(), setting(db, protocol))
+            current = setting(db, protocol)
+            data = self.json_body()
+            if protocol == "ToTS" and "providerPatch" in data:
+                data["providerData"] = current.get("providerData", {})
+            clean = normalized_settings(protocol, data, current)
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (protocol, json.dumps(clean)))
             return HTTP.OK, {"status": "saved"}
         if method == "PUT" and re.fullmatch(r"/api/configs/[A-Za-z0-9_-]{32}", path):
@@ -655,6 +777,11 @@ def create_server(address, database, web, token, public_url=""):
     initialize(database)
     server = ThreadingHTTPServer(address, Handler)
     server.authorization = ("Bearer " + token).encode()
+    login_hash = os.getenv("PANEL_LOGIN_HASH", "")
+    server.login_hash = login_hash if re.fullmatch(r"[0-9a-f]{32}:[0-9a-f]{64}", login_hash) else ""
+    server.auth_lock = threading.Lock()
+    server.sessions = {}
+    server.attempts = []
     server.database = database
     server.web = Path(web).resolve()
     server.public_url = public_url.rstrip("/")

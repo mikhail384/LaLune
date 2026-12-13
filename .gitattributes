@@ -4,3 +4,4 @@ Frontend/updater/panel-https.inc text eol=lf
 Frontend/updater/mrtt-server.sh text eol=lf
 Core/Panel/install-terminal.sh text eol=lf
 Core/Panel/install-cores.sh text eol=lf
+Core/Panel/install-login.sh text eol=lf

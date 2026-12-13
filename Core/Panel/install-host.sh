@@ -72,6 +72,7 @@ if [ -f /etc/nginx/conf.d/lalune-panel.conf ] && grep -q '^PANEL_PUBLIC_URL=http
   if ! bash "$dir/install-terminal.sh" "${ssh_port:-22}" --existing-nginx; then
     echo 'Панель обновлена. Встроенный терминал не удалось подключить к HTTPS.' >&2
   fi
+  bash "$dir/install-login.sh"
 fi
 echo 'Токен входа хранится в /etc/lalune-panel/server.env'
 if [ "${1:-}" != "--defer-cores" ]; then
