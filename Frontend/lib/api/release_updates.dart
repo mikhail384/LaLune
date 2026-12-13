@@ -56,13 +56,22 @@ class ReleaseUpdates {
       await _getReleaseData(path) as Map<String, dynamic>?;
 
   Future<Map<String, dynamic>?> _latest() async {
-    if (!includePreviews) return _release('latest');
+    if (!includePreviews) {
+      final stable = await _release('latest');
+      final tag = stable?['tag_name'];
+      if (acceptAssets == null ||
+          (stable != null &&
+              tag is String &&
+              acceptAssets!(_assets(stable, tag)))) {
+        return stable;
+      }
+    }
     final releases = await _getReleaseData('') as List<dynamic>? ?? [];
     final previews =
         releases.whereType<Map<String, dynamic>>().where((entry) {
           final tag = entry['tag_name'];
           return entry['draft'] == false &&
-              entry['prerelease'] == true &&
+              (includePreviews || entry['prerelease'] == false) &&
               tag is String &&
               _tagPattern.hasMatch(tag) &&
               DateTime.tryParse(entry['published_at'] as String? ?? '') !=

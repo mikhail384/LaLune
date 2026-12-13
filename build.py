@@ -285,7 +285,10 @@ def build_frontend(target_os: str) -> Path:
     run(["flutter", "pub", "get"], cwd=FRONTEND, label="flutter pub get")
 
     release_define = f"--dart-define=LALUNE_RELEASE_TAG={os.environ['LALUNE_VERSION']}"
-    if os.environ.get("GITHUB_REF") == "refs/heads/codex/in-app-updates":
+    if os.environ.get("GITHUB_REF") in (
+        "refs/heads/codex/in-app-updates",
+        "refs/heads/codex/desktop-updates",
+    ):
         release_define = [
             release_define,
             f"--dart-define=LALUNE_RELEASE_REPOSITORY={os.environ['GITHUB_REPOSITORY']}",
