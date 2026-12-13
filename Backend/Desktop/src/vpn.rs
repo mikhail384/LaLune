@@ -95,6 +95,8 @@ pub struct VpnStats {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_vk_workspace: u64,
+    pub workers_max: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -108,6 +110,8 @@ pub struct TotsMetrics {
     pub workers_ya_docs: u64,
     pub workers_mail_docs: u64,
     pub workers_cups: u64,
+    pub workers_vk_workspace: u64,
+    pub workers_max: u64,
 }
 
 struct RateSample {
@@ -137,6 +141,8 @@ pub struct VpnRuntime {
     pub workers_ya_docs: Arc<AtomicU64>,
     pub workers_mail_docs: Arc<AtomicU64>,
     pub workers_cups: Arc<AtomicU64>,
+    pub workers_vk_workspace: Arc<AtomicU64>,
+    pub workers_max: Arc<AtomicU64>,
     rate_sample: Mutex<RateSample>,
     pub session_id: Mutex<String>,
     pub active_config_id: Mutex<i64>,
@@ -188,6 +194,8 @@ impl VpnRuntime {
             workers_ya_docs: Arc::new(AtomicU64::new(0)),
             workers_mail_docs: Arc::new(AtomicU64::new(0)),
             workers_cups: Arc::new(AtomicU64::new(0)),
+            workers_vk_workspace: Arc::new(AtomicU64::new(0)),
+            workers_max: Arc::new(AtomicU64::new(0)),
             rate_sample: Mutex::new(RateSample {
                 sampled_at: Instant::now(),
                 rx_bytes: 0,
@@ -263,6 +271,8 @@ impl VpnRuntime {
         self.workers_ya_docs.store(0, Ordering::Relaxed);
         self.workers_mail_docs.store(0, Ordering::Relaxed);
         self.workers_cups.store(0, Ordering::Relaxed);
+        self.workers_vk_workspace.store(0, Ordering::Relaxed);
+        self.workers_max.store(0, Ordering::Relaxed);
         *self.rate_sample.lock() = RateSample {
             sampled_at: Instant::now(),
             rx_bytes: 0,
@@ -287,6 +297,8 @@ impl VpnRuntime {
         self.workers_ya_docs.store(metrics.workers_ya_docs, Ordering::Relaxed);
         self.workers_mail_docs.store(metrics.workers_mail_docs, Ordering::Relaxed);
         self.workers_cups.store(metrics.workers_cups, Ordering::Relaxed);
+        self.workers_vk_workspace.store(metrics.workers_vk_workspace, Ordering::Relaxed);
+        self.workers_max.store(metrics.workers_max, Ordering::Relaxed);
     }
 
     pub fn stats(&self) -> VpnStats {
@@ -334,6 +346,8 @@ impl VpnRuntime {
             workers_ya_docs,
             workers_mail_docs,
             workers_cups,
+            workers_vk_workspace: self.workers_vk_workspace.load(Ordering::Relaxed),
+            workers_max: self.workers_max.load(Ordering::Relaxed),
         }
     }
 
@@ -1375,6 +1389,8 @@ pub fn wdtt_metrics(active: i32, up: u64, down: u64) -> TotsMetrics {
         workers_ya_docs: 0,
         workers_mail_docs: 0,
         workers_cups: 0,
+        workers_vk_workspace: 0,
+        workers_max: 0,
     }
 }
 
@@ -1392,21 +1408,31 @@ fn mb_to_bytes(value: f64) -> u64 {
     (value * 1_048_576.0).min(u64::MAX as f64).round() as u64
 }
 
+fn strip_tots_ansi(line: &str) -> std::borrow::Cow<'_, str> {
+    static ANSI: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    if !line.contains('\x1b') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    ANSI.get_or_init(|| regex::Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap())
+        .replace_all(line, "")
+}
+
 /// Parse the structured `tracing` status line emitted by tots-client.
 /// Example: `ToTS status tun_tx_mb=1.25 tun_rx_mb=2.5 workers=8 workers_target=10`.
 pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
     if !line.to_ascii_lowercase().contains("tots status") {
         return None;
     }
-    let tx_mb = tracing_field(line, "tun_tx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
-    let rx_mb = tracing_field(line, "tun_rx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
-    let workers = tracing_field(line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
+    let line = strip_tots_ansi(line);
+    let tx_mb = tracing_field(&line, "tun_tx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
+    let rx_mb = tracing_field(&line, "tun_rx_mb")?.trim_end_matches(',').parse::<f64>().ok()?;
+    let workers = tracing_field(&line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
     let parse_worker = |key: &str| {
-        tracing_field(line, key)
+        tracing_field(&line, key)
             .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
             .unwrap_or(0)
     };
-    let workers_target = tracing_field(line, "workers_target")
+    let workers_target = tracing_field(&line, "workers_target")
         .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
         .unwrap_or(workers);
     Some(TotsMetrics {
@@ -1419,6 +1445,8 @@ pub fn parse_tots_status(line: &str) -> Option<TotsMetrics> {
         workers_ya_docs: parse_worker("workers_ya_docs"),
         workers_mail_docs: parse_worker("workers_mail_docs"),
         workers_cups: parse_worker("workers_cups"),
+        workers_vk_workspace: parse_worker("workers_vk_workspace"),
+        workers_max: parse_worker("workers_max"),
     })
 }
 
@@ -1433,8 +1461,9 @@ pub fn parse_tots_worker_status(line: &str) -> Option<(u64, u64)> {
     {
         return None;
     }
-    let workers = tracing_field(line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
-    let target = tracing_field(line, "workers_target")
+    let line = strip_tots_ansi(line);
+    let workers = tracing_field(&line, "workers")?.trim_end_matches(',').parse::<u64>().ok()?;
+    let target = tracing_field(&line, "workers_target")
         .and_then(|v| v.trim_end_matches(',').parse::<u64>().ok())
         .unwrap_or(workers);
     Some((workers, target))
@@ -1562,6 +1591,21 @@ mod windows_lifecycle_tests {
 #[cfg(test)]
 mod tots_log_tests {
     use super::*;
+
+    #[test]
+    fn parses_colored_windows_tots_status() {
+        let line = concat!(
+            "ToTS status \x1b[3mtun_tx_mb\x1b[0m\x1b[2m=\x1b[0m1.5 ",
+            "tun_rx_mb=2.25 \x1b[3mworkers\x1b[0m\x1b[2m=\x1b[0m100 workers_target=100 ",
+            "workers_vk_workspace=80 workers_max=20",
+        );
+        let stats = parse_tots_status(line).unwrap();
+        assert_eq!((stats.workers, stats.workers_target), (100, 100));
+        assert_eq!((stats.workers_vk_workspace, stats.workers_max), (80, 20));
+        assert_eq!((stats.rx_bytes, stats.tx_bytes), (2_359_296, 1_572_864));
+        let ready = "ToTS worker pool ready \x1b[3mworkers\x1b[0m=100 workers_target=100";
+        assert_eq!(parse_tots_worker_status(ready), Some((100, 100)));
+    }
 
     #[test]
     fn parses_tots_status_counters_and_workers() {
