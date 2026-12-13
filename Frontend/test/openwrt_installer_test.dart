@@ -38,6 +38,16 @@ void main() {
     );
   });
 
+  test('Keenetic uses the selected release and requires Entware', () {
+    const url =
+        'https://github.com/mikhail384/LaLune1/releases/download/1.1.22-de879b6';
+    final script = OpenWrtInstaller.installScript(keenetic: true, baseUrl: url);
+    expect(script, contains('IS_KEENETIC=1'));
+    expect(script, contains('BACKEND_BASE="$url"'));
+    expect(script, contains('[ ! -x /opt/bin/opkg ]'));
+    expect(script, contains('/opt/etc/init.d/S99lalune'));
+    expect(OpenWrtInstaller.installScript(), contains('IS_KEENETIC=0'));
+  });
   final shell = File('../Installer/openwrt.sh');
 
   test('in-app installer script has no unresolved placeholders', () {
