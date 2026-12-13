@@ -25,7 +25,7 @@ final releaseUpdatesProvider = FutureProvider<ReleaseUpdates>((ref) async {
 });
 
 final updateCheckProvider =
-    FutureProvider<({String latestTag, UpdateInfo? update})>((ref) {
+    FutureProvider<({String latestTag, UpdateInfo? update})>((ref) async {
       final updates = await ref.watch(releaseUpdatesProvider.future);
       return updates.check();
     });
