@@ -41,7 +41,11 @@ class ReleaseUpdates {
   Future<Object?> _getReleaseData(String path) async {
     final response = await client
         .get(
-          Uri.https('api.github.com', path.isEmpty ? _repo : '$_repo/$path'),
+          Uri.https(
+            'api.github.com',
+            path.isEmpty ? _repo : '$_repo/$path',
+            path.isEmpty ? {'per_page': '100'} : null,
+          ),
           headers: {'Accept': 'application/vnd.github+json'},
         )
         .timeout(const Duration(seconds: 8));

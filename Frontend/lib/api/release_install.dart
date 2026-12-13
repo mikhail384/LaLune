@@ -31,9 +31,13 @@ class ReleaseInstall {
           final deb = manager.endsWith('dpkg-query');
           final installed = await Process.run(manager, [
             deb ? '-W' : '-q',
+            if (deb) r'-f=${db:Status-Status}',
             'lalune',
           ]);
-          if (installed.exitCode != 0) continue;
+          if (installed.exitCode != 0 ||
+              (deb && installed.stdout.toString().trim() != 'installed')) {
+            continue;
+          }
           return deb
               ? 'LaLune-linux-${arm ? 'arm64' : 'amd64'}.deb'
               : 'LaLune-linux-${arm ? 'aarch64' : 'x86_64'}.rpm';
@@ -320,12 +324,15 @@ class ReleaseInstall {
             name == '..') {
           throw const FormatException('Не найден исполняемый файл macOS');
         }
-        final architecture = await Process.run('/usr/bin/lipo', [
-          '-verify_arch',
-          Abi.current() == Abi.macosArm64 ? 'arm64' : 'x86_64',
+        final architecture = await Process.run('/usr/bin/file', [
+          '-b',
           '$payload/Contents/MacOS/$name',
         ]);
-        if (architecture.exitCode != 0) {
+        final expected = Abi.current() == Abi.macosArm64 ? 'arm64' : 'x86_64';
+        if (architecture.exitCode != 0 ||
+            !RegExp(
+              '\\b$expected\\b',
+            ).hasMatch(architecture.stdout.toString())) {
           throw const FormatException(
             'Обновление собрано для другой архитектуры',
           );

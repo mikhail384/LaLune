@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:lalune/api/release_updates.dart';
+import 'package:lalune/api/release_install.dart';
 import 'package:lalune/models/update_info.dart';
 import 'package:lalune/widgets/update_dialog.dart';
 
@@ -76,6 +77,59 @@ void main() {
       expect(result.update!.assets['LaLune-Android.apk'], isNotNull);
     },
   );
+
+  test('skips releases without a complete desktop package', () async {
+    Map<String, Object> asset(String name) => {
+      'name': name,
+      'state': 'uploaded',
+      'size': 4096,
+      'digest': 'sha256:${'a' * 64}',
+    };
+    Map<String, Object> release(
+      String tag,
+      List<Map<String, Object>> assets, {
+      bool preview = false,
+    }) => {
+      'tag_name': tag,
+      'draft': false,
+      'prerelease': preview,
+      'published_at': _date,
+      'assets': assets,
+    };
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/latest')) {
+        return _payload(tag: '1.1.25', assets: [asset('LaLune-Android.apk')]);
+      }
+      expect(request.url.queryParameters['per_page'], '100');
+      return http.Response(
+        jsonEncode([
+          release('1.1.24', [asset('LaLune-Linux-arm64.zip')]),
+          release('1.1.23-1111111', [
+            asset('LaLune-Linux-arm64.zip'),
+            asset('Backend-Linux-arm64.zip'),
+          ], preview: true),
+          release('1.1.20', [
+            asset('LaLune-Linux-arm64.zip'),
+            asset('Backend-Linux-arm64.zip'),
+          ]),
+        ]),
+        200,
+      );
+    });
+    final result =
+        await ReleaseUpdates(
+          client,
+          installedTag: '1.1.19',
+          acceptAssets:
+              (assets) =>
+                  ReleaseInstall.matchingAsset(
+                    assets,
+                    'LaLune-Linux-arm64.zip',
+                  ) !=
+                  null,
+        ).check();
+    expect(result.update?.tag, '1.1.20');
+  });
 
   test(
     'loads the latest release name, UTF-8 changelog and exact project link',
