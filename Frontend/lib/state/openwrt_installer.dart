@@ -31,6 +31,28 @@ class OpenWrtInstaller {
   static const backendBaseUrl =
       'https://github.com/Endlad2/LaLune/releases/latest/download';
 
+  static const _shellProbe = r'''
+if [ -x /opt/bin/opkg ]; then
+  printf '%s\n' LALUNE_ENTWARE
+elif [ -d /etc/ndm ]; then
+  printf '%s\n' LALUNE_KEENETIC_NO_ENTWARE
+elif [ -r /etc/openwrt_release ]; then
+  printf '%s\n' LALUNE_OPENWRT
+fi
+''';
+
+  static String? routerEnvironment(String output) {
+    final lines = output.split('\n').map((line) => line.trim()).toSet();
+    for (final marker in const [
+      'LALUNE_ENTWARE',
+      'LALUNE_KEENETIC_NO_ENTWARE',
+      'LALUNE_OPENWRT',
+    ]) {
+      if (lines.contains(marker)) return marker;
+    }
+    return null;
+  }
+
   /// Dropbear отвергает слишком длинную exec-команду ("String too long"), а скрипт установки
   /// больше этого лимита. Поэтому сначала кладём его на роутер файлом, потом запускаем коротко.
   static Future<SSHRunResult> _runScript(
@@ -241,7 +263,7 @@ class OpenWrtInstaller {
       trace.writeln('[${DateTime.now().toIso8601String()}] $msg');
     }
     logTrace('=== LaLune OpenWRT Install ===');
-    logTrace('Host: $host, User: $username, Client OS: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})');
+    logTrace('Host: $host:$port, User: $username, Client OS: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})');
     logTrace('Backend URL: $backendBaseUrl');
 
     Future<String> buildAndSaveLog({
@@ -283,9 +305,44 @@ class OpenWrtInstaller {
       await client.authenticated;
       logTrace('SSH connected & authenticated');
 
+      stage = 'проверка среды роутера';
+      final sshVersion = client.remoteVersion ?? '';
+      logTrace('SSH server: $sshVersion');
+      String? environment;
+      try {
+        final result = await client
+            .runWithResult(_shellProbe)
+            .timeout(const Duration(seconds: 8));
+        environment = routerEnvironment(utf8.decode(
+          result.stdout,
+          allowMalformed: true,
+        ));
+      } catch (error) {
+        logTrace('Shell probe failed: ${error.runtimeType}');
+      }
+      logTrace('Router environment: ${environment ?? "unknown"}');
+      if (environment == null || environment == 'LALUNE_KEENETIC_NO_ENTWARE') {
+        final keenetic = environment == 'LALUNE_KEENETIC_NO_ENTWARE' ||
+            (port == 22 && sshVersion.trim() == 'SSH-2.0-server');
+        final error = keenetic
+            ? 'Открыта консоль KeeneticOS или отсутствует Entware. Для установки '
+                'LaLune нужен SSH Entware (обычно root, порт 222). Сам компонент '
+                'OPKG не устанавливает Entware.'
+            : 'Не удалось подтвердить OpenWrt или Entware через SSH. Проверьте, '
+                'что выбран порт SSH с доступом к командной оболочке роутера.';
+        logTrace(error);
+        return OpenWrtInstallResult(
+          ok: false,
+          message: error,
+          log: await buildAndSaveLog(),
+        );
+      }
+
       // Bundle the architecture-independent LuCI panel with the app so the
       // router does not need direct GitHub access to install the web UI.
-      final luciPanel = await _loadAsset('assets/openwrt/luci-app-lalune.tar.gz');
+      final luciPanel = environment == 'LALUNE_OPENWRT'
+          ? await _loadAsset('assets/openwrt/luci-app-lalune.tar.gz')
+          : null;
       if (luciPanel != null) {
         stage = 'загрузка LuCI панели';
         onProgress?.call('Передаю LuCI-панель на роутер...');
@@ -301,7 +358,7 @@ class OpenWrtInstaller {
           return OpenWrtInstallResult(ok: false, message: panelError, log: fullLog);
         }
         logTrace('LuCI panel archive uploaded (${luciPanel.length} bytes)');
-      } else {
+      } else if (environment == 'LALUNE_OPENWRT') {
         logTrace('LuCI panel asset missing in this app build; router will try the release download');
       }
 

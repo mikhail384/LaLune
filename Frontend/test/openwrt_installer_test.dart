@@ -21,6 +21,23 @@ String _abiFunction(String script) {
 }
 
 void main() {
+  test('recognizes shell probe markers and rejects router CLI escapes', () {
+    expect(OpenWrtInstaller.routerEnvironment('\x1b[K\r\n(config)>'), isNull);
+    expect(OpenWrtInstaller.routerEnvironment('echo LALUNE_OPENWRT'), isNull);
+    expect(
+      OpenWrtInstaller.routerEnvironment('LALUNE_OPENWRT\n'),
+      'LALUNE_OPENWRT',
+    );
+    expect(
+      OpenWrtInstaller.routerEnvironment('LALUNE_ENTWARE\n'),
+      'LALUNE_ENTWARE',
+    );
+    expect(
+      OpenWrtInstaller.routerEnvironment('LALUNE_KEENETIC_NO_ENTWARE\n'),
+      'LALUNE_KEENETIC_NO_ENTWARE',
+    );
+  });
+
   final shell = File('../Installer/openwrt.sh');
 
   test('in-app installer script has no unresolved placeholders', () {
@@ -30,14 +47,17 @@ void main() {
     expect(script, contains('lalune-openwrt-backend-\$abi'));
   });
 
-  test('installer uses native nftables NAT and installs the LuCI API panel', () {
-    final script = OpenWrtInstaller.installScript();
-    expect(script, contains('nftables kmod-nf-nat kmod-nft-nat'));
-    expect(script, contains('luci-app-lalune.tar.gz'));
-    expect(script, contains('/usr/libexec/rpcd/lalune'));
-    expect(script, contains("nft -f -"));
-    expect(script, isNot(contains('iptables -t nat -A LALUNE_NAT')));
-  });
+  test(
+    'installer uses native nftables NAT and installs the LuCI API panel',
+    () {
+      final script = OpenWrtInstaller.installScript();
+      expect(script, contains('nftables kmod-nf-nat kmod-nft-nat'));
+      expect(script, contains('luci-app-lalune.tar.gz'));
+      expect(script, contains('/usr/libexec/rpcd/lalune'));
+      expect(script, contains("nft -f -"));
+      expect(script, isNot(contains('iptables -t nat -A LALUNE_NAT')));
+    },
+  );
 
   test('in-app lalune_abi matches Installer/openwrt.sh', () {
     expect(shell.existsSync(), isTrue, reason: 'run tests from Frontend/');
