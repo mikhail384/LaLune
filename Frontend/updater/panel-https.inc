@@ -5,7 +5,9 @@ configure_https() {
   if grep -Fxq "PANEL_PUBLIC_URL=$url" /etc/lalune-panel/server.env; then
     local existing_password
     existing_password=$(cat /etc/lalune-panel/admin.password)
-    if ! printf 'user = "admin:%s"\n' "$existing_password" | curl --config - -fsS --max-time 10 \
+    if ! { curl -fsS --max-time 10 --resolve "$name:443:127.0.0.1" "$url/api/auth/mode" 2>/dev/null |
+         python3 -c 'import json,sys; assert json.load(sys.stdin).get("password") is True' 2>/dev/null; } &&
+       ! printf 'user = "admin:%s"\n' "$existing_password" | curl --config - -fsS --max-time 10 \
          --resolve "$name:443:127.0.0.1" "$url/api/groups" |
          python3 -c 'import json,sys; assert isinstance(json.load(sys.stdin)["groups"], list)'; then
       echo 'Существующий HTTPS-маршрут LaLune не отвечает. Проверь прокси для этого адреса.'

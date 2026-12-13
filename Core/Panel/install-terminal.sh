@@ -59,7 +59,7 @@ if [ "${2:-}" = "--existing-nginx" ]; then
   route=/etc/nginx/conf.d/lalune-panel.conf
   origin=$(sed -n 's/^PANEL_PUBLIC_URL=//p' "$settings")
   [[ "$origin" =~ ^https://[A-Za-z0-9.-]+$ ]]
-  grep -qE '^[[:space:]]*auth_basic "LaLune Panel";' "$route"
+  grep -Eq '^[[:space:]]*auth_basic "LaLune Panel";|location = /lalune-session-check' "$route"
   if ! grep -qF 'location ^~ /terminal/' "$route"; then
     test "$(grep -cF '    location ^~ /config/ {' "$route")" -eq 1
     backup=$(mktemp -d /etc/lalune-panel/terminal-backup.XXXXXX)
@@ -79,6 +79,9 @@ proxy = '''    location ^~ /terminal/ {
         proxy_pass http://127.0.0.1:7681;
     }
 '''
+if "location = /lalune-session-check" in config:
+    marker = "    location ^~ /terminal/ {"
+    proxy = proxy.replace(marker, marker + '\n        auth_request /lalune-session-check;\n        proxy_set_header Cookie "";', 1)
 file.write_text(config.replace("    location ^~ /config/ {", proxy + "    location ^~ /config/ {", 1))
 PY
     if ! nginx -t || ! systemctl reload nginx; then

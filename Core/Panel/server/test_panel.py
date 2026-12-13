@@ -2,6 +2,11 @@ import base64
 import datetime as dt
 from email.message import Message
 import json
+import hashlib
+import os
+import threading
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 import io
 import tempfile
 import unittest
@@ -101,6 +106,54 @@ class PanelTests(unittest.TestCase):
         self.assertTrue(result["configured"])
         self.assertNotIn("management", result)
         self.assertNotIn("secret", json.dumps(result))
+
+    def test_password_login_uses_cookie_and_logout_revokes_it(self):
+        salt = bytes(16)
+        verifier = hashlib.pbkdf2_hmac("sha256", b"test-password", salt, 310_000).hex()
+        with patch.dict(os.environ, {"PANEL_LOGIN_HASH": f"{salt.hex()}:{verifier}"}):
+            server = panel.create_server(("127.0.0.1", 0), self.db_path, self.db_path.parent, "test-admin")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        def request(path, body=None, cookie=""):
+            headers = {"Content-Type": "application/json", "Cookie": cookie}
+            data = None if body is None else json.dumps(body).encode()
+            return urlopen(Request(f"http://127.0.0.1:{server.server_port}/api/{path}", headers=headers, data=data), timeout=3)
+        try:
+            with self.assertRaises(HTTPError) as denied:
+                request("groups")
+            self.assertEqual(denied.exception.code, 401)
+            self.assertIsNone(denied.exception.headers.get("WWW-Authenticate"))
+            denied.exception.close()
+            with request("auth/login", {"username": "admin", "password": "test-password"}) as response:
+                headers = response.headers["Set-Cookie"]
+                self.assertIn("HttpOnly; Secure; SameSite=Strict", headers)
+                cookie = headers.split(";", 1)[0]
+            with request("groups", cookie=cookie) as response:
+                self.assertEqual(json.load(response), {"groups": []})
+            with request("auth/logout", {}, cookie=cookie):
+                pass
+            with self.assertRaises(HTTPError) as logged_out:
+                request("groups", cookie=cookie)
+            logged_out.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_tots_inline_patch_preserves_other_data_and_hides_wb_session(self):
+        basic = {"url": "http://127.0.0.1:9080", "token": "token", "provider": "wb-chat"}
+        self.api("/api/settings/ToTS", "PUT", {
+            **basic, "providerData": {"telemost": {"room": "kept"}},
+        })
+        session = json.dumps({"version": 1, "user_id": "owner", "access_token": "secret"})
+        self.api("/api/settings/ToTS", "PUT", {
+            **basic, "token": "", "providerPatch": {"wb-chat": {"client_user_id": "guest"}},
+            "wbSession": session,
+        })
+        stored = panel.setting(self.db, "ToTS")
+        self.assertEqual(stored["providerData"]["telemost"], {"room": "kept"})
+        self.assertEqual(stored["wbSession"], session)
+        visible = self.api("/api/settings", "GET")[1]["ToTS"]
+        self.assertEqual(visible["wbSession"], "")
+        self.assertEqual(visible["wbAccount"], "owner")
 
     def test_metrics_are_sampled(self):
         status, metrics = self.api("/api/metrics", "GET")

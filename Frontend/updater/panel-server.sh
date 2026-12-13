@@ -29,6 +29,7 @@ curl -fsS --retry 5 --retry-connrefused --max-time 5 "http://127.0.0.1:$LALUNE_P
   python3 -c 'import json,sys; assert json.load(sys.stdin) == {"status": "ok"}'
 if [ -n "${LALUNE_PANEL_NAME:-}" ]; then
   configure_https
+  bash "$work/LaLune-Panel/install-login.sh"
 else
   token=$(sed -n 's/^PANEL_TOKEN=//p' /etc/lalune-panel/server.env)
   [ "${#token}" -ge 24 ] || { echo 'Не удалось прочитать токен панели.'; exit 1; }
