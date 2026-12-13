@@ -1,6 +1,6 @@
 name: lalune
 description: LaLune — native Flutter client for CSQTT VPN
-version: 1.1.20+1001020
+version: 1.1.21+1001021
 publish_to: 'none'
 
 environment:

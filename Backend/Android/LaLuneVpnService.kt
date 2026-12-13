@@ -173,7 +173,7 @@ class LaLuneVpnService : VpnService() {
     private var totsTransport: ParcelFileDescriptor? = null
     private var totsReader: Job? = null
     private var coreReady = false
-    private var totsRuntime: JSONObject? = null
+    @Volatile private var totsRuntime: JSONObject? = null
     @Volatile private var isRunning = false
     @Volatile private var tunEstablished = false
     @Volatile private var tunnelGeneration = 0L
@@ -234,6 +234,7 @@ class LaLuneVpnService : VpnService() {
         // Empty during counter reset, so a concurrent reader cannot associate
         // a previous session ID with the next session's counters.
         snapshotSessionId = ""
+        snapshotTotsWorkers = TotsWorkers()
         tunTxBytes.set(0)
         tunRxBytes.set(0)
         snapshotSessionId = java.util.UUID.randomUUID().toString()
@@ -654,8 +655,9 @@ class LaLuneVpnService : VpnService() {
                             line.contains("ToTS status") -> {
                                 val fields = totsWorkersPattern.findAll(line)
                                     .associate { it.groupValues[1] to it.groupValues[2].toInt() }
+                                val active = fields["workers"] ?: return@startCore
                                 snapshotTotsWorkers = TotsWorkers(
-                                    fields["workers"] ?: 0,
+                                    active,
                                     fields["workers_target"] ?: 0,
                                     fields["workers_vk_workspace"] ?: 0,
                                     fields["workers_max"] ?: 0,
@@ -892,6 +894,13 @@ class LaLuneVpnService : VpnService() {
         super.onDestroy()
     }
 
+    private fun totsNotificationText(workers: TotsWorkers, rx: Long, tx: Long): String {
+        val count = if (workers.target > 0) "${workers.active}/${workers.target}" else workers.active.toString()
+        val mib = 1024.0 * 1024
+        val traffic = String.format(java.util.Locale.ROOT, "↓ %.2f · ↑ %.2f МБ", rx / mib, tx / mib)
+        return "Воркеры: $count · $traffic"
+    }
+
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = getSystemService(NotificationManager::class.java)
@@ -919,16 +928,22 @@ class LaLuneVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val isTots = totsRuntime != null || snapshotProtocol.equals(CoreManager.PROTO_TOTS, ignoreCase = true)
+        val workers = snapshotTotsWorkers
         val text = when (connectionState) {
             "checking" -> "Проверка"
-            "connected" -> if (snapshotTunnelSleeping) MESSAGE_SLEEPING
-                           else "Активных: $activeSessions | Трафик: $trafficMB МБ"
+            "connected" -> when {
+                snapshotTunnelSleeping -> MESSAGE_SLEEPING
+                isTots -> totsNotificationText(workers, tunRxBytes.get(), tunTxBytes.get())
+                else -> "Активных: $activeSessions | Трафик: $trafficMB МБ"
+            }
             else -> "Подключение"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("LaLune")
+            .setContentTitle(if (isTots) "LaLune · ToTS" else "LaLune")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(openPending)
             .setOngoing(true)
