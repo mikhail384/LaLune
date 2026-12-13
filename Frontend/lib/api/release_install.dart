@@ -12,35 +12,54 @@ import '../models/update_info.dart';
 class ReleaseInstall {
   static const _native = MethodChannel('com.lalune/native');
 
-  static Future<ReleaseAsset?> select(UpdateInfo update) async {
+  static Future<String?> preferredAssetName() async {
     final abi = Abi.current();
-    String? name;
-    if (Platform.isAndroid) {
-      name = 'LaLune-Android.apk';
-    } else if (abi == Abi.windowsX64) {
-      name = 'LaLune-Windows.zip';
-    } else if (abi == Abi.macosArm64) {
-      name = 'LaLune-macOS.zip';
-    } else if (abi == Abi.linuxX64 || abi == Abi.linuxArm64) {
+    if (Platform.isAndroid) return 'LaLune-Android.apk';
+    if (Platform.isWindows && abi == Abi.windowsX64) {
+      return 'LaLune-Windows.zip';
+    }
+    if (Platform.isMacOS) {
+      if (abi == Abi.macosArm64) return 'LaLune-macOS.zip';
+      if (abi == Abi.macosX64) return 'LaLune-macOS-x86_64.zip';
+    }
+    if (Platform.isLinux && (abi == Abi.linuxX64 || abi == Abi.linuxArm64)) {
       final arm = abi == Abi.linuxArm64;
       final executable = File(Platform.resolvedExecutable);
       if (executable.path == '/usr/lib/lalune/app/LaLune') {
-        final deb = await Process.run('sh', [
-          '-c',
-          'command -v dpkg-query >/dev/null && dpkg-query -W lalune',
-        ]);
-        name =
-            deb.exitCode == 0
-                ? 'LaLune-linux-${arm ? 'arm64' : 'amd64'}.deb'
-                : 'LaLune-linux-${arm ? 'aarch64' : 'x86_64'}.rpm';
-      } else {
-        name = arm ? 'LaLune-Linux-arm64.zip' : 'LaLune-Linux.zip';
+        for (final manager in ['/usr/bin/dpkg-query', '/usr/bin/rpm']) {
+          if (!await File(manager).exists()) continue;
+          final deb = manager.endsWith('dpkg-query');
+          final installed = await Process.run(manager, [
+            deb ? '-W' : '-q',
+            if (deb) r'-f=${db:Status-Status}',
+            'lalune',
+          ]);
+          if (installed.exitCode != 0 ||
+              (deb && installed.stdout.toString().trim() != 'installed')) {
+            continue;
+          }
+          return deb
+              ? 'LaLune-linux-${arm ? 'arm64' : 'amd64'}.deb'
+              : 'LaLune-linux-${arm ? 'aarch64' : 'x86_64'}.rpm';
+        }
+        return null;
       }
+      return arm ? 'LaLune-Linux-arm64.zip' : 'LaLune-Linux.zip';
     }
+    return null;
+  }
+
+  static ReleaseAsset? matchingAsset(
+    Map<String, ReleaseAsset> assets,
+    String name,
+  ) {
     final backend = _backendName(name);
-    return backend == null || update.assets.containsKey(backend)
-        ? update.assets[name]
-        : null;
+    return backend == null || assets.containsKey(backend) ? assets[name] : null;
+  }
+
+  static Future<ReleaseAsset?> select(UpdateInfo update) async {
+    final name = await preferredAssetName();
+    return name == null ? null : matchingAsset(update.assets, name);
   }
 
   static String? _backendName(String? asset) => switch (asset) {
@@ -292,6 +311,32 @@ class ReleaseInstall {
           throw const FormatException('Некорректный пакет macOS');
         }
         payload = bundles.single.path;
+        final binary = await Process.run('/usr/bin/defaults', [
+          'read',
+          '$payload/Contents/Info',
+          'CFBundleExecutable',
+        ]);
+        final name = binary.stdout.toString().trim();
+        if (binary.exitCode != 0 ||
+            name.isEmpty ||
+            name.contains('/') ||
+            name == '.' ||
+            name == '..') {
+          throw const FormatException('Не найден исполняемый файл macOS');
+        }
+        final architecture = await Process.run('/usr/bin/file', [
+          '-b',
+          '$payload/Contents/MacOS/$name',
+        ]);
+        final expected = Abi.current() == Abi.macosArm64 ? 'arm64' : 'x86_64';
+        if (architecture.exitCode != 0 ||
+            !RegExp(
+              '\\b$expected\\b',
+            ).hasMatch(architecture.stdout.toString())) {
+          throw const FormatException(
+            'Обновление собрано для другой архитектуры',
+          );
+        }
         final verified = await Process.run('/usr/bin/codesign', [
           '--verify',
           '--deep',
