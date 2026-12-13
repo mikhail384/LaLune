@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -372,29 +373,73 @@ class ReleaseInstall {
         else
           '',
       ];
-      await Process.start(
-        windows
-            ? _windowsTool(r'WindowsPowerShell\v1.0\powershell.exe')
-            : '/bin/bash',
-        windows
-            ? [
-              '-NoProfile',
-              '-ExecutionPolicy',
-              'Bypass',
-              '-File',
-              script.path,
-              ...args,
-            ]
-            : [script.path, ...args],
-        workingDirectory: work.parent.path,
-        mode: ProcessStartMode.detached,
-      );
+      if (windows) {
+        final manifest = await File('${work.path}/update.json').writeAsString(
+          jsonEncode({
+            'appPid': pid,
+            'target': target.path,
+            'payload': payload,
+            'executable': exe.path,
+            'backend': backendPath,
+            'manager': args.last,
+          }),
+          flush: true,
+        );
+        await _startWindowsHelper(script, manifest, work);
+      } else {
+        await Process.start(
+          '/bin/bash',
+          [script.path, ...args],
+          workingDirectory: work.parent.path,
+          mode: ProcessStartMode.detached,
+        );
+      }
     } catch (_) {
       await staging.delete(recursive: true);
       rethrow;
     }
     await _stopBackend();
     exit(0);
+  }
+
+  static Future<void> _startWindowsHelper(
+    File script,
+    File manifest,
+    Directory work,
+  ) async {
+    final helper = await Process.start(
+      _windowsTool(r'WindowsPowerShell\v1.0\powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        script.path,
+        '-Manifest',
+        manifest.path,
+      ],
+      workingDirectory: work.parent.path,
+      mode: ProcessStartMode.detached,
+    );
+    final ready = File('${work.path}/update-ready');
+    final failure = File('${work.path}/update-error.log');
+    final timeout = Stopwatch()..start();
+    try {
+      while (timeout.elapsed < const Duration(seconds: 12)) {
+        if (await failure.exists()) {
+          throw StateError((await failure.readAsString()).trim());
+        }
+        if (await ready.exists()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      throw StateError(
+        'Установщик Windows не подтвердил запуск. LaLune остаётся открытой.',
+      );
+    } catch (_) {
+      helper.kill();
+      rethrow;
+    }
   }
 
   static Future<File> _writeHelper(
