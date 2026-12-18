@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: Apache-2.0
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+import '../theme/seasonal_theme.dart';
+
+class SnowSurfaces {
+  final moon = GlobalKey(), traffic = GlobalKey(), profiles = GlobalKey();
+}
+
+class SnowDrifts extends StatefulWidget {
+  const SnowDrifts({super.key, required this.surfaces, required this.child});
+  final SnowSurfaces surfaces;
+  final Widget child;
+  @override
+  State<SnowDrifts> createState() => _SnowDriftsState();
+}
+
+class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
+  final _field = _Field();
+  final _viewport = GlobalKey();
+  Timer? _timer;
+  StreamSubscription<UserAccelerometerEvent>? _motion;
+  bool _enabled = false;
+  bool _mobile = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final theme = SeasonalTheme.maybeOf(context);
+    final platform = Theme.of(context).platform;
+    _mobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    _field.limit = 3 * (_mobile ? 160 : 96) / 25.4;
+    _enabled =
+        theme?.season == LaLuneSeason.christmas &&
+        theme!.drifts &&
+        TickerMode.of(context) &&
+        !MediaQuery.disableAnimationsOf(context);
+    _sync(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _sync(state);
+
+  void _sync(AppLifecycleState? state) {
+    if (!_enabled || (state != null && state != AppLifecycleState.resumed)) {
+      _stop();
+      return;
+    }
+    if (_timer != null) return;
+    _timer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      Rect? bounds(GlobalKey key) {
+        final target = key.currentContext?.findRenderObject() as RenderBox?;
+        if (target == null || !target.attached || !target.hasSize) return null;
+        return target.localToGlobal(Offset.zero, ancestor: box) & target.size;
+      }
+
+      final s = widget.surfaces;
+      _field.step(
+        box.size,
+        bounds(s.moon),
+        bounds(s.traffic),
+        bounds(s.profiles),
+      );
+    });
+    if (!_mobile) return;
+    // Require three strong, alternating impulses within a single shake.
+    var last = Duration.zero;
+    var count = 0;
+    var axis = -1;
+    var sign = 0.0;
+    final clock = Stopwatch()..start();
+    var cooldown = Duration.zero;
+    _motion = userAccelerometerEventStream(
+      samplingPeriod: const Duration(milliseconds: 20),
+    ).listen(
+      (e) {
+        final now = clock.elapsed;
+        if (now < cooldown) return;
+        final xyz = [e.x, e.y, e.z];
+        if ((now - last).inMilliseconds > 280) count = 0;
+        if (count == 0) {
+          axis = 0;
+          for (var i = 1; i < 3; i++) {
+            if (xyz[i].abs() > xyz[axis].abs()) axis = i;
+          }
+        }
+        final a = xyz[axis];
+        if (a.abs() < 16 ||
+            (count > 0 && (a.sign == sign || (now - last).inMilliseconds < 55)))
+          return;
+        sign = a.sign;
+        last = now;
+        if (++count >= 3) {
+          _field.clear();
+          cooldown = now + const Duration(milliseconds: 1200);
+          count = 0;
+        }
+      },
+      onError: (Object error) {
+        debugPrint('Motion unavailable: $error');
+      },
+      cancelOnError: true,
+    );
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+    _motion?.cancel();
+    _motion = null;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stop();
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _sweep(PointerEvent e) {
+    if (e.kind == PointerDeviceKind.mouse && e.delta != Offset.zero) {
+      _field.clear(e.localPosition, e.localDelta);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    key: _viewport,
+    behavior: HitTestBehavior.translucent,
+    onPointerHover: _enabled ? _sweep : null,
+    onPointerMove: _enabled ? _sweep : null,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (_enabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(painter: _SnowPainter(_field)),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _Flake {
+  _Flake(this.x, this.y, this.vx, this.vy, this.r, {this.loose = false});
+  double x, y, vx, vy;
+  final double r;
+  final bool loose;
+}
+
+class _Bank {
+  Rect? rect;
+  final heights = List.filled(90, 0.0);
+  double get pitch => (rect!.width - 32) / (heights.length - 1);
+  Offset point(int i) =>
+      Offset(rect!.left + 16 + i * pitch, rect!.top - heights[i]);
+  void land(int i, double limit) {
+    // Spread each deposit, letting excess spill into neighbouring cells.
+    for (
+      int j = math.max(0, i - 3);
+      j <= math.min(heights.length - 1, i + 3);
+      j++
+    ) {
+      heights[j] = math.min(limit, heights[j] + (4 - (i - j).abs()) * .35);
+    }
+  }
+}
+
+class _Field extends ChangeNotifier {
+  final random = math.Random();
+  final flakes = <_Flake>[];
+  final banks = [_Bank(), _Bank()];
+  double limit = 0;
+  static const dt = .04;
+
+  void clear([Offset? to, Offset delta = Offset.zero]) {
+    for (final b in banks) {
+      if (b.rect == null) continue;
+      for (var i = 0; i < b.heights.length; i++) {
+        if (b.heights[i] == 0) continue;
+        final p = b.point(i) + Offset(0, b.heights[i] / 2);
+        if (to != null) {
+          final d = to - p;
+          final t = ((d.dx * delta.dx + d.dy * delta.dy) /
+                  math.max(.001, delta.distanceSquared))
+              .clamp(0.0, 1.0);
+          if ((d - delta * t).distance > 19) continue;
+        }
+        b.heights[i] = 0;
+        if (flakes.length < 260) {
+          flakes.add(
+            _Flake(
+              p.dx,
+              p.dy,
+              random.nextDouble() * 140 - 70 + delta.dx.clamp(-60, 60),
+              -40 - random.nextDouble() * 85,
+              1.4,
+              loose: true,
+            ),
+          );
+        }
+      }
+    }
+    notifyListeners();
+  }
+
+  void step(Size size, Rect? moon, Rect? traffic, Rect? profiles) {
+    if (size.isEmpty) return;
+    banks[0].rect = traffic;
+    banks[1].rect = profiles;
+    final target = (size.width * size.height / 4900).round().clamp(36, 135);
+    while (flakes.length < target) {
+      final y =
+          flakes.isEmpty || !initialized
+              ? random.nextDouble() * size.height
+              : -2.0;
+      flakes.add(
+        _Flake(
+          random.nextDouble() * size.width,
+          y,
+          random.nextDouble() * 16 - 8,
+          22 + random.nextDouble() * 24,
+          .7 + random.nextDouble() * 1.1,
+        ),
+      );
+    }
+    initialized = true;
+    flakes.removeWhere((f) {
+      final old = f.y;
+      f.vy = math.min(f.loose ? 300.0 : 65.0, f.vy + dt * (f.loose ? 390 : 18));
+      f.y += f.vy * dt;
+      f.x += f.vx * dt;
+      if (f.y > size.height + 3 || f.x < 0 || f.x > size.width) return true;
+      if (f.loose) return false;
+      if (moon != null) {
+        final dx = f.x - moon.center.dx;
+        final radius = moon.shortestSide / 2;
+        if (dx.abs() < radius) {
+          final edge = moon.center.dy - math.sqrt(radius * radius - dx * dx);
+          final before = dx - f.vx * dt;
+          final previousEdge =
+              moon.center.dy -
+              math.sqrt(math.max(0, radius * radius - before * before));
+          if (f.y >= previousEdge && old <= previousEdge + .5) {
+            f.y = edge;
+            f.vx = (dx < 0 ? -1 : 1) * (10 + dx.abs() * .85);
+            f.vy = 0;
+          }
+        }
+      }
+      for (final b in banks) {
+        final rect = b.rect;
+        if (rect == null ||
+            rect.width <= 32 ||
+            rect.top < 0 ||
+            rect.top > size.height) {
+          continue;
+        }
+        final x = f.x - rect.left;
+        if (x < 0 || x > rect.width) continue;
+        final side = math.min(x, rect.width - x);
+        if (side < 16) {
+          final edge =
+              rect.top + 16 - math.sqrt(256 - (16 - side) * (16 - side));
+          final before = x - f.vx * dt;
+          final d = (16 - math.min(before, rect.width - before)).clamp(0, 16);
+          final previousEdge = rect.top + 16 - math.sqrt(256 - d * d);
+          if (old <= previousEdge + .5 && f.y >= previousEdge) {
+            f.y = edge;
+            f.vx = (x < 16 ? -1 : 1) * 32;
+            f.vy = 0;
+          }
+          continue;
+        }
+        final i = ((x - 16) / b.pitch).round().clamp(0, b.heights.length - 1);
+        final edge = rect.top - b.heights[i];
+        // Some flakes travel behind the upper card and reach the lower one.
+        if (old <= edge &&
+            f.y >= edge &&
+            (b != banks.first || random.nextBool())) {
+          b.land(i, limit);
+          return true;
+        }
+      }
+      return false;
+    });
+    notifyListeners();
+  }
+
+  bool initialized = false;
+}
+
+class _SnowPainter extends CustomPainter {
+  _SnowPainter(this.field) : super(repaint: field);
+  final _Field field;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    final paint = Paint()..color = const Color(0xBFFFFFFF);
+    for (final f in field.flakes) {
+      canvas.drawCircle(Offset(f.x, f.y), f.r, paint);
+    }
+    for (final b in field.banks) {
+      final r = b.rect;
+      if (r == null || r.width <= 32 || r.top < 0 || r.top > size.height)
+        continue;
+      final path = Path()..moveTo(r.left + 16, r.top);
+      for (int i = 0; i < b.heights.length - 1; i++) {
+        final a = b.point(i), next = b.point(i + 1);
+        path.quadraticBezierTo(
+          a.dx,
+          a.dy,
+          (a.dx + next.dx) / 2,
+          (a.dy + next.dy) / 2,
+        );
+      }
+      path
+        ..lineTo(r.right - 16, r.top)
+        ..close();
+      paint.shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.white, Color(0xF5F1FCFF), Color(0xBFACD8ED)],
+      ).createShader(
+        Rect.fromLTWH(r.left, r.top - field.limit, r.width, field.limit),
+      );
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SnowPainter old) => field != old.field;
+}

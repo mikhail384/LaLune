@@ -61,7 +61,16 @@ class _TabPagerState extends State<TabPager> {
               physics: const PageScrollPhysics(parent: ClampingScrollPhysics()),
               onPageChanged: (index) => _selected.value = index,
               children: [
-                for (final page in widget.pages) _RetainedPage(child: page),
+                for (final (i, page) in widget.pages.indexed)
+                  ValueListenableBuilder<int>(
+                    valueListenable: _selected,
+                    child: _RetainedPage(child: page),
+                    builder:
+                        (_, index, child) => TickerMode(
+                          enabled: i != 0 || index == 0,
+                          child: child!,
+                        ),
+                  ),
               ],
             ),
           ),

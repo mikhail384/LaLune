@@ -75,6 +75,7 @@ class _LaLuneAppState extends State<LaLuneApp> {
   static const _preferenceKey = 'lalune.season';
   LaLuneSeason _season = LaLuneSeason.classic;
   ThemePack? _pack;
+  bool _drifts = true;
   bool _changing = true;
   SharedPreferences? _preferences;
   final _loaded = <LaLuneSeason, ThemePack>{};
@@ -91,6 +92,7 @@ class _LaLuneAppState extends State<LaLuneApp> {
     } catch (error) {
       debugPrint('Theme preference unavailable: $error');
     }
+    _drifts = _preferences?.getBool("lalune.drifts") ?? true;
     final saved = LaLuneSeason.byArchiveName(
       _preferences?.getString(_preferenceKey),
     );
@@ -145,6 +147,15 @@ class _LaLuneAppState extends State<LaLuneApp> {
       pack: _pack,
       changing: _changing,
       onSelect: _selectTheme,
+      drifts: _drifts,
+      onDrifts: (value) async {
+        setState(() => _drifts = value);
+        try {
+          await _preferences?.setBool('lalune.drifts', value);
+        } catch (error) {
+          debugPrint('Snow preference: $error');
+        }
+      },
       child: MaterialApp(
         title: 'LaLune',
         debugShowCheckedModeBanner: false,
