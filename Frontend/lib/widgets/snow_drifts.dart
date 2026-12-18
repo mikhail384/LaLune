@@ -160,8 +160,12 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
 }
 
 class _Flake {
-  _Flake(this.x, this.y, this.vx, this.vy, this.r, {this.loose = false});
+  _Flake(this.x, this.y, this.vx, this.vy, this.r, {this.loose = false})
+    : wind = vx;
   double x, y, vx, vy;
+  final double wind;
+  double? arc;
+  Offset? contactCenter;
   final double r;
   final bool loose;
 }
@@ -244,26 +248,40 @@ class _Field extends ChangeNotifier {
     }
     initialized = true;
     flakes.removeWhere((f) {
+      if (!f.loose) {
+        // Relax back to the original breeze after leaving a surface.
+        f.vx += (f.wind - f.vx) * .22;
+      }
       final old = f.y;
       f.vy = math.min(f.loose ? 300.0 : 65.0, f.vy + dt * (f.loose ? 390 : 18));
       f.y += f.vy * dt;
       f.x += f.vx * dt;
       if (f.y > size.height + 3 || f.x < 0 || f.x > size.width) return true;
       if (f.loose) return false;
-      if (moon != null) {
+      if (moon == null || f.contactCenter != moon.center) f.arc = null;
+      if (moon != null && moon.shortestSide > 0) {
+        final radius = moon.shortestSide / 2 + f.r;
         final dx = f.x - moon.center.dx;
-        final radius = moon.shortestSide / 2;
-        if (dx.abs() < radius) {
+        if (f.arc == null && dx.abs() < radius) {
           final edge = moon.center.dy - math.sqrt(radius * radius - dx * dx);
-          final before = dx - f.vx * dt;
-          final previousEdge =
-              moon.center.dy -
-              math.sqrt(math.max(0, radius * radius - before * before));
-          if (f.y >= previousEdge && old <= previousEdge + .5) {
-            f.y = edge;
-            f.vx = (dx < 0 ? -1 : 1) * (10 + dx.abs() * .85);
-            f.vy = 0;
+          if (old <= edge && f.y >= edge) {
+            f.arc = math.asin(dx / radius);
+            f.contactCenter = moon.center;
           }
+        }
+        final angle = f.arc;
+        if (angle != null) {
+          // Tangential speed grows down the slope. At the equator the
+          // tangent is vertical, so there is no sideways launch.
+          final direction = angle < 0 ? -1.0 : 1.0;
+          final speed = 12 + 35 * math.sin(angle.abs());
+          final next = math.min(math.pi / 2, angle.abs() + speed * dt / radius);
+          f.x = moon.center.dx + direction * radius * math.sin(next);
+          f.y = moon.center.dy - radius * math.cos(next);
+          f.vx = direction * speed * math.cos(next);
+          f.vy = speed * math.sin(next);
+          f.arc = next >= math.pi / 2 ? null : direction * next;
+          return false;
         }
       }
       for (final b in banks) {
