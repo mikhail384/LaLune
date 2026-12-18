@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import 'dart:async';
+import 'dart:ui' as ui;
+import '../theme/effect_budget.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -57,7 +59,7 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
       return;
     }
     if (_timer != null) return;
-    _timer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+    _timer = Timer.periodic(Duration(milliseconds: _Field.frameMs), (_) {
       final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
       Rect? bounds(GlobalKey key) {
@@ -198,6 +200,9 @@ class _Bank {
 
   static const count = 90;
   final profile = List.filled(count, 0.0);
+  ui.Picture? picture;
+  Rect? cachedRect;
+  bool dirty = true;
   Rect? rect;
   final heights = List.filled(count, 0.0);
   double get pitch => (rect!.width - 32) / (heights.length - 1);
@@ -210,10 +215,12 @@ class _Bank {
       j <= math.min(heights.length - 1, i + 3);
       j++
     ) {
+      final before = heights[j];
       heights[j] = math.min(
         limit * profile[j],
         heights[j] + (4 - (i - j).abs()) * .35,
       );
+      if (before != heights[j]) dirty = true;
     }
   }
 }
@@ -223,7 +230,16 @@ class _Field extends ChangeNotifier {
   final flakes = <_Flake>[];
   final banks = [_Bank(17), _Bank(93)];
   double limit = 0;
-  static const dt = .04;
+  static final frameMs = compactEffects ? 64 : 40;
+  static final dt = frameMs / 1000;
+
+  @override
+  void dispose() {
+    for (final bank in banks) {
+      bank.picture?.dispose();
+    }
+    super.dispose();
+  }
 
   void clear([Offset? to, Offset delta = Offset.zero]) {
     for (final b in banks) {
@@ -239,7 +255,8 @@ class _Field extends ChangeNotifier {
           if ((d - delta * t).distance > 19) continue;
         }
         b.heights[i] = 0;
-        if (flakes.length < 260) {
+        b.dirty = true;
+        if (flakes.length < (compactEffects ? 60 : 260)) {
           flakes.add(
             _Flake(
               p.dx,
@@ -260,7 +277,10 @@ class _Field extends ChangeNotifier {
     if (size.isEmpty) return;
     banks[0].rect = traffic;
     banks[1].rect = profiles;
-    final target = (size.width * size.height / 4900).round().clamp(36, 135);
+    final target =
+        compactEffects
+            ? 23
+            : (size.width * size.height / 4900).round().clamp(36, 135);
     while (flakes.length < target) {
       final y =
           flakes.isEmpty || !initialized
@@ -372,49 +392,64 @@ class _SnowPainter extends CustomPainter {
       if (r == null || r.width <= 32 || r.top < 0 || r.top > size.height) {
         continue;
       }
-      final path = Path()..moveTo(r.left + 16, r.top);
-      for (int i = 0; i < b.heights.length - 1; i++) {
-        final a = b.point(i), next = b.point(i + 1);
-        path.quadraticBezierTo(
-          a.dx,
-          a.dy,
-          (a.dx + next.dx) / 2,
-          (a.dy + next.dy) / 2,
-        );
+      if (!b.dirty && b.cachedRect == r && b.picture != null) {
+        canvas.drawPicture(b.picture!);
+        continue;
       }
-      path.lineTo(r.right - 16, r.top);
-      final crest = Path.from(path);
-      path.close();
-      paint.shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Colors.white, Color(0xFFF3FAFF), Color(0xE2B1D7ED)],
-        stops: [0, .62, 1],
-      ).createShader(
-        Rect.fromLTWH(r.left, r.top - field.limit, r.width, field.limit),
-      );
-      canvas.drawPath(path, paint);
-      canvas.save();
-      canvas.clipPath(path);
-      canvas.drawPath(
-        crest,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..color = const Color(0xEFFFFFFF),
-      );
-      final glint = Paint()..color = const Color(0x99FFFFFF);
-      for (var i = 3; i < b.heights.length; i += 4) {
-        if (b.heights[i] < 4) continue;
-        final top = b.point(i);
-        canvas.drawCircle(
-          top + Offset(0, 1.8 + (i % 5) * .49),
-          i % 3 == 0 ? 0.72 : 0.46,
-          glint,
-        );
-      }
-      canvas.restore();
+      final recorder = ui.PictureRecorder();
+      _recordBank(Canvas(recorder), b, r);
+      b.picture?.dispose();
+      b.picture = recorder.endRecording();
+      b.cachedRect = r;
+      b.dirty = false;
+      canvas.drawPicture(b.picture!);
     }
+  }
+
+  void _recordBank(Canvas canvas, _Bank b, Rect r) {
+    final paint = Paint();
+    final path = Path()..moveTo(r.left + 16, r.top);
+    for (int i = 0; i < b.heights.length - 1; i++) {
+      final a = b.point(i), next = b.point(i + 1);
+      path.quadraticBezierTo(
+        a.dx,
+        a.dy,
+        (a.dx + next.dx) / 2,
+        (a.dy + next.dy) / 2,
+      );
+    }
+    path.lineTo(r.right - 16, r.top);
+    final crest = Path.from(path);
+    path.close();
+    paint.shader = const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [Colors.white, Color(0xFFF3FAFF), Color(0xE2B1D7ED)],
+      stops: [0, .62, 1],
+    ).createShader(
+      Rect.fromLTWH(r.left, r.top - field.limit, r.width, field.limit),
+    );
+    canvas.drawPath(path, paint);
+    canvas.save();
+    canvas.clipPath(path);
+    canvas.drawPath(
+      crest,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..color = const Color(0xEFFFFFFF),
+    );
+    final glint = Paint()..color = const Color(0x99FFFFFF);
+    for (var i = 3; i < b.heights.length; i += 4) {
+      if (b.heights[i] < 4) continue;
+      final top = b.point(i);
+      canvas.drawCircle(
+        top + Offset(0, 1.8 + (i % 5) * .49),
+        i % 3 == 0 ? 0.72 : 0.46,
+        glint,
+      );
+    }
+    canvas.restore();
   }
 
   @override

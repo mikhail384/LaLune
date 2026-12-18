@@ -36,6 +36,7 @@ import 'state/configs_notifier.dart';
 import 'state/update_provider.dart';
 import 'state/vpn_notifier.dart';
 import 'seasonal_effects.dart';
+import 'theme/effect_budget.dart';
 import 'theme/app_theme.dart';
 import 'theme/assets.dart';
 import 'theme/seasonal_theme.dart';
@@ -176,6 +177,14 @@ class RootShell extends ConsumerStatefulWidget {
 }
 
 class _RootShellState extends ConsumerState<RootShell> {
+  final _home = ValueNotifier(true);
+
+  @override
+  void dispose() {
+    _home.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -216,7 +225,7 @@ class _RootShellState extends ConsumerState<RootShell> {
     final deviceWidth = MediaQuery.sizeOf(context).width;
     final wallpaper = seasonal?.pack?.artwork(
       Assets.background,
-      cacheWidth: deviceWidth < 720 ? 960 : 1440,
+      cacheWidth: compactEffects ? 540 : (deviceWidth < 720 ? 960 : 1440),
     );
     return Scaffold(
       body: Stack(
@@ -251,7 +260,16 @@ class _RootShellState extends ConsumerState<RootShell> {
               ),
             ),
           ),
-          SeasonalEffects(season: season.archiveName),
+          ValueListenableBuilder<bool>(
+            valueListenable: _home,
+            builder: (_, home, child) {
+              // The interactive layer already supplies falling snow here.
+              if (compactEffects && home && season == LaLuneSeason.christmas &&
+                  seasonal!.drifts) return const SizedBox.expand();
+              return child!;
+            },
+            child: SeasonalEffects(season: season.archiveName),
+          ),
           BackdropGroup(
             child: SafeArea(
               child: Column(
@@ -262,6 +280,7 @@ class _RootShellState extends ConsumerState<RootShell> {
                     _BackendOfflineBanner(),
                   Expanded(
                     child: TabPager(
+                      onPageChanged: (page) => _home.value = page == 0,
                       pages: [
                         ConnectionPage(onReload: _reloadConnection),
                         const SettingsPage(),
