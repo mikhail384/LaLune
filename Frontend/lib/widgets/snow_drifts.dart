@@ -43,7 +43,7 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
     _enabled =
         theme?.season == LaLuneSeason.christmas &&
         theme!.drifts &&
-        TickerMode.of(context) &&
+        TickerMode.valuesOf(context).enabled &&
         !MediaQuery.disableAnimationsOf(context);
     _sync(WidgetsBinding.instance.lifecycleState);
   }
@@ -98,8 +98,10 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
         }
         final a = xyz[axis];
         if (a.abs() < 16 ||
-            (count > 0 && (a.sign == sign || (now - last).inMilliseconds < 55)))
+            (count > 0 &&
+                (a.sign == sign || (now - last).inMilliseconds < 55))) {
           return;
+        }
         sign = a.sign;
         last = now;
         if (++count >= 3) {
@@ -171,8 +173,33 @@ class _Flake {
 }
 
 class _Bank {
+  _Bank(int seed) {
+    // Stable overlapping mounds, tapered to meet the rounded card corners.
+    final rng = math.Random(seed);
+    for (var n = 0; n < 7; n++) {
+      final center = (n + .18 + rng.nextDouble() * .64) / 7;
+      final width = .032 + rng.nextDouble() * .046;
+      final height = .36 + rng.nextDouble() * .64;
+      for (var i = 0; i < count; i++) {
+        final u = i / (count - 1);
+        final dx = (u - center) / width;
+        profile[i] += height * math.exp(-.5 * dx * dx);
+      }
+    }
+    final peak = profile.reduce(math.max);
+    for (var i = 0; i < count; i++) {
+      final edge = math.min(1.0, math.min(i, count - 1 - i) / 6);
+      final taper = math.sqrt(edge * (2 - edge));
+      profile[i] =
+          taper *
+          (.13 + .83 * profile[i] / peak + .035 * math.sin(i * .72 + seed));
+    }
+  }
+
+  static const count = 90;
+  final profile = List.filled(count, 0.0);
   Rect? rect;
-  final heights = List.filled(90, 0.0);
+  final heights = List.filled(count, 0.0);
   double get pitch => (rect!.width - 32) / (heights.length - 1);
   Offset point(int i) =>
       Offset(rect!.left + 16 + i * pitch, rect!.top - heights[i]);
@@ -183,7 +210,10 @@ class _Bank {
       j <= math.min(heights.length - 1, i + 3);
       j++
     ) {
-      heights[j] = math.min(limit, heights[j] + (4 - (i - j).abs()) * .35);
+      heights[j] = math.min(
+        limit * profile[j],
+        heights[j] + (4 - (i - j).abs()) * .35,
+      );
     }
   }
 }
@@ -191,7 +221,7 @@ class _Bank {
 class _Field extends ChangeNotifier {
   final random = math.Random();
   final flakes = <_Flake>[];
-  final banks = [_Bank(), _Bank()];
+  final banks = [_Bank(17), _Bank(93)];
   double limit = 0;
   static const dt = .04;
 
@@ -259,7 +289,8 @@ class _Field extends ChangeNotifier {
       if (f.y > size.height + 3 || f.x < 0 || f.x > size.width) return true;
       if (f.loose) return false;
       if (moon == null || f.contactCenter != moon.center) f.arc = null;
-      if (moon != null && moon.shortestSide > 0) {
+      // Small distant flakes pass behind the ring and fill the middle.
+      if (f.r > 1.15 && moon != null && moon.shortestSide > 0) {
         final radius = moon.shortestSide / 2 + f.r;
         final dx = f.x - moon.center.dx;
         if (f.arc == null && dx.abs() < radius) {
@@ -338,8 +369,9 @@ class _SnowPainter extends CustomPainter {
     }
     for (final b in field.banks) {
       final r = b.rect;
-      if (r == null || r.width <= 32 || r.top < 0 || r.top > size.height)
+      if (r == null || r.width <= 32 || r.top < 0 || r.top > size.height) {
         continue;
+      }
       final path = Path()..moveTo(r.left + 16, r.top);
       for (int i = 0; i < b.heights.length - 1; i++) {
         final a = b.point(i), next = b.point(i + 1);
@@ -350,17 +382,38 @@ class _SnowPainter extends CustomPainter {
           (a.dy + next.dy) / 2,
         );
       }
-      path
-        ..lineTo(r.right - 16, r.top)
-        ..close();
+      path.lineTo(r.right - 16, r.top);
+      final crest = Path.from(path);
+      path.close();
       paint.shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Colors.white, Color(0xF5F1FCFF), Color(0xBFACD8ED)],
+        colors: [Colors.white, Color(0xFFF3FAFF), Color(0xE2B1D7ED)],
+        stops: [0, .62, 1],
       ).createShader(
         Rect.fromLTWH(r.left, r.top - field.limit, r.width, field.limit),
       );
       canvas.drawPath(path, paint);
+      canvas.save();
+      canvas.clipPath(path);
+      canvas.drawPath(
+        crest,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..color = const Color(0xEFFFFFFF),
+      );
+      final glint = Paint()..color = const Color(0x99FFFFFF);
+      for (var i = 3; i < b.heights.length; i += 4) {
+        if (b.heights[i] < 4) continue;
+        final top = b.point(i);
+        canvas.drawCircle(
+          top + Offset(0, 1.8 + (i % 5) * .49),
+          i % 3 == 0 ? 0.72 : 0.46,
+          glint,
+        );
+      }
+      canvas.restore();
     }
   }
 

@@ -378,7 +378,7 @@ jobs:
       - name: Build Android APK (release, signed)
         working-directory: Frontend
         env:
-          LALUNE_RELEASE_TAG: 1.1.25-1d3fb12
+          LALUNE_RELEASE_TAG: 1.1.25-4bbbfc0
           ORG_GRADLE_PROJECT_laluneApplicationId: com.lalune.lalune.test
         run: |
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
