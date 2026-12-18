@@ -23,6 +23,7 @@ import '../utils/vpn_label.dart';
 import '../widgets/config_selector.dart';
 import '../widgets/ios_socks_notice.dart';
 import '../widgets/moon_button.dart';
+import '../widgets/snow_drifts.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../widgets/toast.dart';
 import '../widgets/theme_picker_button.dart';
@@ -53,6 +54,7 @@ class ConnectionPage extends ConsumerStatefulWidget {
 }
 
 class _ConnectionPageState extends ConsumerState<ConnectionPage> {
+  final _snow = SnowSurfaces();
   final Map<String, int> _profilePings = <String, int>{};
   Set<String> _attemptedPings = {};
   bool _measuringPings = false;
@@ -472,14 +474,14 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
           ),
         ),
         Expanded(
-          child: Center(
+          child: SnowDrifts(surfaces: _snow, child: Center(
             child: SingleChildScrollView(
               clipBehavior: Clip.hardEdge,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  MoonButton(connected: visuallyConnected, onTap: _toggle),
+                  MoonButton(key: _snow.moon, connected: visuallyConnected, onTap: _toggle),
                   const SizedBox(height: 20),
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 220),
@@ -553,6 +555,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                   if (showTraffic) ...[
                     const SizedBox(height: 14),
                     Container(
+                      key: _snow.traffic,
                       width: double.infinity,
                       constraints: const BoxConstraints(maxWidth: 400),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -637,6 +640,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                   ],
                   const SizedBox(height: 22),
                   ConfigSelector(
+                    key: _snow.profiles,
                     configs: plainConfigs,
                     selectedId: configsState.selectedId,
                     subscriptions: subsState.items,
@@ -666,7 +670,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                 ],
               ),
             ),
-          ),
+          )),
         ),
         const SizedBox(height: 8),
       ],
