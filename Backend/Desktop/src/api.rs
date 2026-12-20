@@ -54,6 +54,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/shutdown", post(shutdown))
         .route("/configs", get(configs_list).post(configs_create))
         .route("/configs/parse", post(configs_parse))
+        .route("/subscriptions/soar", post(subscriptions_soar))
         .route("/configs/selected", get(selected_get).put(selected_set))
         .route(
             "/configs/:id",
@@ -161,6 +162,41 @@ async fn version() -> Json<Value> {
         "core": "unknown",
         "ui": version,
     }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SoarSubscriptionRequest {
+    config: crate::soar::Profile,
+    url: String,
+}
+
+async fn subscriptions_soar(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<SoarSubscriptionRequest>,
+) -> impl IntoResponse {
+    // Desktop binds 127.0.0.1. Reject browser Origins and DNS-rebinding Hosts.
+    if headers.contains_key(axum::http::header::ORIGIN) ||
+        !headers.get(axum::http::header::HOST).and_then(|host| host.to_str().ok())
+            .is_some_and(|host| host.parse::<std::net::SocketAddr>().is_ok_and(|addr| addr.ip().is_loopback())
+                || host == "localhost" || host.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok()))
+    {
+        return err(403, "Soar subscription fetch requires the local LaLune client");
+    }
+    if request.config.validate().is_err() {
+        return err(400, "Invalid Soar profile");
+    }
+    let Ok(url) = crate::soar::subscription_url(&request.url) else {
+        return err(400, "Invalid subscription URL");
+    };
+    let Some(binary) = state::soar_binary(&state.app_dir) else {
+        return err(503, "Soar helper not installed");
+    };
+    match crate::soar::fetch(&binary, &request.config, url).await {
+        Ok(text) => Json(json!({ "text": text })).into_response(),
+        Err(error) => err(502, error.to_string()),
+    }
 }
 
 async fn shutdown(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -303,10 +339,21 @@ struct ConfigCreateBody {
     name: Option<String>,
 }
 
+fn retired_protocol(id: &str) -> bool {
+    matches!(ProtocolKind::from_id(id), Some(ProtocolKind::Wdtt | ProtocolKind::Mrtt))
+}
+
+fn active_config(config: ConfigItem) -> Result<ConfigItem, String> {
+    if retired_protocol(&config.protocol) {
+        return Err("Этот протокол больше не поддерживается".into());
+    }
+    Ok(config)
+}
+
 fn body_to_item(body: ConfigCreateBody) -> Result<ConfigItem, String> {
     let protocol = body.protocol.unwrap_or_else(|| "CSQTT".into());
     if let Some(link) = body.link.as_ref().filter(|l| !l.trim().is_empty()) {
-        return parse_link_for_protocol(link, &protocol).map_err(|e| e.to_string());
+        return parse_link_for_protocol(link, &protocol).map_err(|e| e.to_string()).and_then(active_config);
     }
     let mut c = ConfigItem::default();
     c.protocol = protocol;
@@ -317,7 +364,7 @@ fn body_to_item(body: ConfigCreateBody) -> Result<ConfigItem, String> {
     if c.name.is_empty() {
         c.name = c.peer.clone();
     }
-    Ok(c)
+    active_config(c)
 }
 
 async fn configs_create(
@@ -386,7 +433,7 @@ struct ParseBody {
 
 async fn configs_parse(Json(body): Json<ParseBody>) -> axum::response::Response {
     let protocol = body.protocol.unwrap_or_else(|| "CSQTT".into());
-    match parse_link_for_protocol(&body.link, &protocol) {
+    match parse_link_for_protocol(&body.link, &protocol).map_err(|e| e.to_string()).and_then(active_config) {
         Ok(c) => Json(json!(c)).into_response(),
         Err(e) => err(400, e.to_string()),
     }
@@ -771,14 +818,49 @@ async fn vpn_connect(
 async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _temporary: bool) -> axum::response::Response {
     let _operation = state.vpn.operation.lock().await;
 
+    let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
+    if retired_protocol(&config.protocol) {
+        return err(400, "Этот протокол больше не поддерживается");
+    }
+
     state.vpn.stop().await;
     finish_vpn(&state).await;
     state.vpn.reset_stats();
+    if kind == ProtocolKind::Soar {
+        let Ok(profile) = crate::soar::Profile::from_link(&config.raw_link) else {
+            return err(400, "Invalid Soar profile");
+        };
+        let Some(binary) = state::soar_binary(&state.app_dir) else {
+            return err(503, "Soar helper not installed");
+        };
+        state.vpn.set_phase("connecting", "Подключение Soar");
+        state.events.emit(Event::status_detail(false, "connecting", "Подключение Soar"));
+        let (child, listen) = match crate::soar::start(&binary, &profile).await {
+            Ok(session) => session,
+            Err(error) => {
+                state.vpn.set_phase("error", "Не удалось запустить Soar");
+                return err(502, error.to_string());
+            }
+        };
+        *state.vpn.active_config_id.lock() = config.id;
+        let tunnel = match crate::soar_tunnel::Tunnel::spawn(
+            child, listen, &profile.resolvers, state.vpn.clone(), state.events.clone(),
+        ) {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                *state.vpn.active_config_id.lock() = 0;
+                state.vpn.set_phase("error", "Не удалось создать TUN Soar");
+                return err(502, error.to_string());
+            }
+        };
+        *state.vpn.soar_tunnel.lock() = Some(tunnel);
+        if !_temporary { *state.selected_config.write() = Some(config); }
+        return Json(json!({ "ok": true, "status": "connecting" })).into_response();
+    }
     // Remember how many backend log lines belonged to earlier sessions. They
     // are removed only after the new core proves that it is actually alive
     // (first "Активных > 0"), so failed connection attempts remain visible.
     let previous_log_count = state.logs.lock().len();
-    let kind = ProtocolKind::from_id(&config.protocol).unwrap_or(ProtocolKind::Csqtt);
     let tots_config = if kind == ProtocolKind::Tots {
         match crate::protocol::parse_tots_uri(&config.raw_link) {
             Ok(parsed) => Some(parsed),
@@ -804,7 +886,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Rovs => None,
             // WDTToR и ToTS создают интерфейс сами и качаются как отдельные
             // ядра, поэтому рядом с исполняемым файлом их не ищем.
-            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt => None,
+            ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Mrtt | ProtocolKind::Jorey | ProtocolKind::Soar => None,
         };
         filename
             .and_then(|name| std::env::current_exe().ok()?.parent().map(|p| p.join(name)))
@@ -814,8 +896,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         core_path
     };
 
-    // MRTT приходит вместе со сборкой: если скачанного ядра нет, берём
-    // встроенное и кладём его в каталог данных (дальше его можно обновлять).
+    // Keep using a sibling MRTT executable from older installations when present.
     let core_path = if kind == ProtocolKind::Mrtt && !core_path.is_file() {
         state::install_bundled_core(&state.app_dir, kind.local_filename()).unwrap_or(core_path)
     } else {
@@ -856,7 +937,10 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     };
     let needs_rovs_update = kind == ProtocolKind::Rovs &&
         tokio::fs::read_to_string(state.app_dir.join("LATEST.RoVS")).await.unwrap_or_default().trim() != core_manager::ROVS_RELEASE;
-    if !core_path.is_file() || needs_tots_update || needs_mrtt_update || needs_rovs_update {
+    let needs_jorey_update = kind == ProtocolKind::Jorey
+        && tokio::fs::read_to_string(latest_file_for(state, "Jorey")).await.unwrap_or_default().trim()
+            != core_manager::JOREY_CORE_VERSION;
+    if !core_path.is_file() || needs_tots_update || needs_mrtt_update || needs_rovs_update || needs_jorey_update {
         state.log(format!("[VPN] downloading {} core", kind.id()));
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
@@ -920,6 +1004,13 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             ProtocolKind::Wdtt => {
                 if let Err(e) = core_manager::download_wdtt(&client, &core_path, &state.events).await {
                     return err(500, format!("download WDTToR failed: {}", e));
+                }
+            }
+            ProtocolKind::Soar => unreachable!("Soar uses its bundled helper"),
+            ProtocolKind::Jorey => {
+                if let Err(error) = core_manager::download_jorey(&core_path, &state.events).await {
+                    state.vpn.set_phase("error", "Не удалось скачать ядро Jorey");
+                    return err(500, format!("download Jorey failed: {error}"));
                 }
             }
             ProtocolKind::Mrtt => {
@@ -1096,7 +1187,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         return err(500, format!("cannot clear core log before start: {}", e));
     }
 
-    let args = match core_manager::build_args(&config, &settings, vpn::CORE_LISTEN_PORT) {
+    let mut args = match core_manager::build_args(&config, &settings, vpn::CORE_LISTEN_PORT) {
         Ok(args) => args,
         Err(e) => {
             let ids = std::mem::take(&mut auto_api_call_ids);
@@ -1104,6 +1195,9 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             return err(400, format!("cannot build {} arguments: {}", kind.id(), e));
         }
     };
+    if kind == ProtocolKind::Jorey {
+        args.extend(state.vpn.bypass_routes.lock().iter().cloned());
+    }
     // Arguments may contain passwords, VK hashes, tokens and profile URLs.
     state.log(format!("[VPN] core starting ({} arguments)", args.len()));
 
@@ -1176,6 +1270,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Бэкенд запущен от root с чужим HOME, поэтому профиль и привязку передаём
     // явно: иначе ядро открыло бы пустой профиль и не нашло вход.
     if kind == ProtocolKind::Tots {
+        env.push(("NO_COLOR", "1".into()));
         let profile = state.app_dir.join("max-browser");
         if profile.is_dir() {
             env.push(("TOTS_MAX_PROFILE", profile.to_string_lossy().into_owned()));
@@ -1211,7 +1306,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
     // Кадр авторизации ВК уходит по stdin, поэтому ему нужен канал.
     // Для ToTS stdin занят дескриптором TUN, но ToTS не поддерживает «Авто ВК»,
     // так что эти два случая не пересекаются.
-    let stdin = if vk_bootstrap.is_some() {
+    let stdin = if vk_bootstrap.is_some() || kind == ProtocolKind::Jorey {
         std::process::Stdio::piped()
     } else {
         stdin
@@ -1235,6 +1330,23 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             return err(500, format!("spawn failed: {}", e));
         }
     };
+    if kind == ProtocolKind::Jorey {
+        use tokio::io::AsyncWriteExt as _;
+        core.graceful_stdin_close = true;
+        let written = if let Some(input) = core.child.stdin.as_mut() {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                input.write_all(config.raw_link.as_bytes()).await?;
+                input.write_all(b"\n").await
+            }).await.is_ok_and(|result| result.is_ok())
+        } else {
+            false
+        };
+        if !written {
+            let _ = core.kill().await;
+            return err(500, "Не удалось передать профиль ядру Jorey");
+        }
+    }
+
     // Передаём кадр сразу после старта: ядро читает ровно одну строку.
     // Если запись не удалась, ядро останется без авторизации и молча не
     // получит хеши — лучше сказать это прямо и остановить запуск.
@@ -1313,6 +1425,7 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
         let mut tots_ready = false;
         // WDTToR signals readiness through a __WDTT_EVENT__|READY| line.
         let mut wdtt_ready = false;
+        let mut jorey_tun = None;
         let mut core_exited_before_ready = false;
 
         while tokio::time::Instant::now() < deadline && !tun_started {
@@ -1344,6 +1457,11 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                                     wdtt_ready = true;
                                 }
                                 update_wdtt_metrics_from_line(&state2, line);
+                            }
+                            if kind_for_watchdog == ProtocolKind::Jorey {
+                                if let Some(name) = line.strip_prefix("JOREY_TUN_READY ") {
+                                    jorey_tun = Some(name.to_string());
+                                }
                             }
                             if let Some((ip, dns)) = vpn::parse_tunconf(line) {
                                 tun_ip = Some(ip);
@@ -1416,6 +1534,8 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                 // WDTToR поднимает WireGuard и TUN сам; готовность приходит
                 // событием READY от ядра либо первым активным воркером.
                 ProtocolKind::Wdtt => wdtt_ready || consecutive_active_ticks >= 3,
+                ProtocolKind::Jorey => jorey_tun.is_some(),
+                ProtocolKind::Soar => false,
                 // MRTT работает в packet-режиме: LaLune сама поднимает TUN,
                 // готовность — первые активные потоки.
                 ProtocolKind::Mrtt => consecutive_active_ticks >= 3,
@@ -1433,7 +1553,10 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                         return;
                     }
                 }
-                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Wdtt) {
+                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Wdtt | ProtocolKind::Jorey) {
+                    if let Some(name) = jorey_tun.take() {
+                        *state2.vpn.core_tun_name.lock() = name;
+                    }
                     state2.vpn.running.store(true, std::sync::atomic::Ordering::Release);
                     *state2.vpn.started_at.lock() = Some(std::time::Instant::now());
                     *state2.vpn.session_id.lock() = uuid::Uuid::new_v4().to_string();
@@ -1640,11 +1763,8 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
             while !core_stopped(&state2)
                 && state2.vpn.running.load(std::sync::atomic::Ordering::Acquire)
             {
-                // ToTS owns the TUN process, so its periodic structured status
-                // lines are the source of byte counters and healthy worker count.
-                // Keep tailing after connect; the old watchdog stopped reading
-                // logs as soon as TUN became ready, leaving stats permanently 0.
-                if kind_for_watchdog == ProtocolKind::Tots {
+                // ToTS and Jorey own their TUN and report counters in the core log.
+                if matches!(kind_for_watchdog, ProtocolKind::Tots | ProtocolKind::Jorey) {
                     if let Ok(meta) = tokio::fs::metadata(&state2.logs_path).await {
                         if meta.len() < last_size {
                             last_size = 0;
@@ -1655,7 +1775,16 @@ async fn connect_profile(state: &Arc<AppState>, mut config: ConfigItem, _tempora
                                 let new_part = &content[start..];
                                 let complete_len = new_part.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
                                 for line in new_part[..complete_len].lines() {
-                                    update_tots_metrics_from_line(&state2, line);
+                                    if kind_for_watchdog == ProtocolKind::Tots {
+                                        update_tots_metrics_from_line(&state2, line);
+                                    } else if let Some(data) = line.strip_prefix("JOREY_TRAFFIC ") {
+                                        if let Some((rx, tx)) = data.split_once(' ') {
+                                            if let (Ok(rx), Ok(tx)) = (rx.parse(), tx.parse()) {
+                                                state2.vpn.rx_bytes.store(rx, std::sync::atomic::Ordering::Relaxed);
+                                                state2.vpn.tx_bytes.store(tx, std::sync::atomic::Ordering::Relaxed);
+                                            }
+                                        }
+                                    }
                                 }
                                 if complete_len > 0 {
                                     last_size = start as u64 + complete_len as u64;
@@ -1686,7 +1815,9 @@ fn core_stopped(state: &AppState) -> bool {
 async fn finish_vpn(state: &Arc<AppState>) {
     state.vpn.stop_tun().await;
     #[cfg(target_os = "windows")]
-    vpn::cleanup_routes(&state.vpn, &state.events);
+    if !state.core.lock().as_ref().is_some_and(|core| core.graceful_stdin_close) {
+        vpn::cleanup_routes(&state.vpn, &state.events);
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     state.vpn.proxy_routes.lock().clear();
     crate::socks5::stop(state);
@@ -2008,6 +2139,8 @@ fn latest_file_for(state: &AppState, protocol: &str) -> std::path::PathBuf {
             ProtocolKind::Tots => "LATEST.ToTS",
             ProtocolKind::Wdtt => "LATEST.WDTToR",
             ProtocolKind::Mrtt => "LATEST.MRTT",
+            ProtocolKind::Jorey => "LATEST.Jorey",
+            ProtocolKind::Soar => "LATEST.Soar",
         })
     }
 }
@@ -2049,6 +2182,8 @@ async fn core_latest_p(
             }
             ProtocolKind::Tots => Some(core_manager::TOTS_CORE_VERSION.to_string()),
             ProtocolKind::Wdtt => Some("latest".to_string()),
+            ProtocolKind::Jorey => Some(core_manager::JOREY_CORE_VERSION.to_string()),
+            ProtocolKind::Soar => Some(crate::soar::VERSION.to_string()),
             ProtocolKind::Mrtt => Some(
                 core_manager::fetch_latest_mrtt(&client, &state.events)
                     .await
@@ -2086,6 +2221,8 @@ async fn core_check_p(
                 .unwrap_or_default(),
             ProtocolKind::Tots => core_manager::TOTS_CORE_VERSION.to_string(),
             ProtocolKind::Wdtt => "latest".to_string(),
+            ProtocolKind::Jorey => core_manager::JOREY_CORE_VERSION.to_string(),
+            ProtocolKind::Soar => crate::soar::VERSION.to_string(),
             ProtocolKind::Mrtt => core_manager::fetch_latest_mrtt(&client, &state.events)
                 .await
                 .unwrap_or_else(|| core_manager::MRTT_CORE_VERSION.to_string()),
@@ -2105,6 +2242,9 @@ async fn core_download_async_p(
     State(state): State<Arc<AppState>>,
     Path(proto): Path<String>,
 ) -> axum::response::Response {
+    if retired_protocol(&proto) {
+        return err(400, "Этот протокол больше не поддерживается");
+    }
     if *state.core_downloading.lock() {
         return err(409, "already downloading");
     }
@@ -2130,6 +2270,8 @@ async fn core_download_async_p(
                 ProtocolKind::Tots => state2.app_dir.join("LATEST.ToTS"),
                 ProtocolKind::Wdtt => state2.app_dir.join("LATEST.WDTToR"),
                 ProtocolKind::Mrtt => state2.app_dir.join("LATEST.MRTT"),
+                ProtocolKind::Jorey => state2.app_dir.join("LATEST.Jorey"),
+                ProtocolKind::Soar => state2.app_dir.join("LATEST.Soar"),
             }
         };
 
@@ -2228,6 +2370,19 @@ async fn core_download_async_p(
                     }
                 }
             }
+            ProtocolKind::Soar => {
+                if state::soar_binary(&state2.app_dir).is_some() {
+                    state2.events.emit(Event::progress("core_download", 100));
+                } else {
+                    state2.events.emit(Event::error("Soar helper not installed; reinstall LaLune".to_string()));
+                }
+            }
+            ProtocolKind::Jorey => {
+                if let Err(error) = core_manager::download_jorey(&dest, &state2.events).await {
+                    state2.log(format!("[CORE] Jorey download failed: {error}"));
+                    state2.events.emit(Event::error(error.to_string()));
+                }
+            }
             ProtocolKind::Mrtt => {
                 state2.events.emit(Event::progress("core_download", 20));
                 match core_manager::download_mrtt(&client, &dest, &state2.events).await {
@@ -2256,6 +2411,9 @@ async fn core_download_sync_p(
     State(state): State<Arc<AppState>>,
     Path(proto): Path<String>,
 ) -> axum::response::Response {
+    if retired_protocol(&proto) {
+        return err(400, "Этот протокол больше не поддерживается");
+    }
     if *state.core_downloading.lock() {
         return err(409, "already downloading");
     }
@@ -2336,6 +2494,11 @@ async fn core_download_sync_p(
                 Err(e) => Err(e),
             }
         }
+        ProtocolKind::Soar => state::soar_binary(&state.app_dir)
+            .map(|_| crate::soar::VERSION.to_string())
+            .ok_or_else(|| anyhow::anyhow!("Soar helper not installed; reinstall LaLune")),
+        ProtocolKind::Jorey => core_manager::download_jorey(&dest, &state.events)
+            .await.map(|()| core_manager::JOREY_CORE_VERSION.to_string()),
         ProtocolKind::Mrtt => {
             match core_manager::download_mrtt(&client, &dest, &state.events).await {
                 Ok(_) => {

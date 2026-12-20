@@ -23,11 +23,101 @@ import WebKit
     private var watchdogTimer: Timer?
     private var sessionExport: (directory: URL, result: FlutterResult)?
 
+    private var soarChannel: FlutterMethodChannel?
+    private let soarQueue = DispatchQueue(label: "com.lalune.soar-import")
+    // This state is owned by soarQueue and independent of the selected VPN.
+    private var soarImports: [Int: UnsafeMutableRawPointer] = [:]
+    private var configLinkChannel: FlutterMethodChannel?
+    private var pendingConfigLink: String?
+    private var configLinkReady = false
+
+    func offerConfigLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "lalune", url.absoluteString.count <= 65536 else { return false }
+        let value = url.absoluteString
+        let payload = value.dropFirst("lalune://".count)
+        // Leave named app callbacks, e.g. OAuth URLs with a path/query, to existing handlers.
+        guard payload.range(of: "^[A-Za-z0-9_-]{8,}={0,2}$", options: .regularExpression) != nil else { return false }
+        if configLinkReady {
+            configLinkChannel?.invokeMethod("open", arguments: value)
+        } else {
+            pendingConfigLink = value
+        }
+        return true
+    }
+
+    override func application(_ app: UIApplication, open url: URL,
+                              options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        if offerConfigLink(url) { return true }
+        return super.application(app, open: url, options: options)
+    }
+
     /// Called by SceneDelegate once the real Flutter window exists.
     func attach(window: UIWindow) {
         self.window = window
         backend?.attach(window: window)
         guard let controller = window.rootViewController as? FlutterViewController else { return }
+        soarChannel?.setMethodCallHandler(nil)
+        let soar = FlutterMethodChannel(name: "lalune/soar", binaryMessenger: controller.binaryMessenger)
+        soarChannel = soar
+        soar.setMethodCallHandler { [weak self] call, result in
+            guard let self else {
+                result(FlutterError(code: "soar_unavailable", message: nil, details: nil))
+                return
+            }
+            let arguments = call.arguments as? [String: Any]
+            switch call.method {
+            case "startSocks":
+                guard let config = arguments?["config"] as? String,
+                      (2...65536).contains(config.utf8.count),
+                      !config.utf8.contains(0) else {
+                    result(FlutterError(code: "invalid_config", message: "Invalid Soar configuration", details: nil))
+                    return
+                }
+                self.soarQueue.async {
+                    guard self.soarImports.count < 4,
+                          let handle = config.withCString({ lalune_soar_start($0, 0) }) else {
+                        DispatchQueue.main.async {
+                            result(FlutterError(code: "soar_start_failed", message: "Could not start Soar SOCKS5", details: nil))
+                        }
+                        return
+                    }
+                    let port = Int(lalune_soar_port(handle))
+                    guard port != 0, self.soarImports[port] == nil else {
+                        lalune_soar_stop(handle)
+                        DispatchQueue.main.async {
+                            result(FlutterError(code: "soar_start_failed", message: "Invalid Soar listener", details: nil))
+                        }
+                        return
+                    }
+                    self.soarImports[port] = handle
+                    DispatchQueue.main.async { result(port) }
+                }
+            case "stopSocks":
+                let port = arguments?["port"] as? Int
+                self.soarQueue.async {
+                    if let port, let handle = self.soarImports.removeValue(forKey: port) {
+                        lalune_soar_stop(handle)
+                    }
+                    DispatchQueue.main.async { result(nil) }
+                }
+            default:
+                result(FlutterMethodNotImplemented)
+            }
+        }
+        let links = FlutterMethodChannel(
+            name: "com.lalune/config-links", binaryMessenger: controller.binaryMessenger
+        )
+        configLinkChannel = links
+        configLinkReady = false
+        links.setMethodCallHandler { [weak self] call, result in
+            guard let self, call.method == "takeInitial" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            result(self.pendingConfigLink)
+            self.pendingConfigLink = nil
+            self.configLinkReady = true
+        }
         let channel = FlutterMethodChannel(
             name: "com.lalune/wb-chat-session", binaryMessenger: controller.binaryMessenger
         )

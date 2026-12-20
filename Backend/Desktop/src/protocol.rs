@@ -24,6 +24,8 @@ pub enum ProtocolKind {
     Wdtt,
     /// MRTT — Go-клиент: туннель через TURN-серверы звонков VK и MAX.
     Mrtt,
+    Jorey,
+    Soar,
 }
 
 impl ProtocolKind {
@@ -36,6 +38,8 @@ impl ProtocolKind {
             // Сравнение идёт по upper-case строке: "WDTToR" → "WDTTOR".
             "WDTTOR" | "WDTTOR (WDTT)" | "WDTTO" | "WDTT" => Some(Self::Wdtt),
             "MRTT" | "MRTT (TURN VK/MAX)" => Some(Self::Mrtt),
+            "JOREY" => Some(Self::Jorey),
+            "SOAR" => Some(Self::Soar),
             _ => None,
         }
     }
@@ -56,6 +60,8 @@ impl ProtocolKind {
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR",
             Self::Mrtt => "MRTT",
+            Self::Jorey => "Jorey",
+            Self::Soar => "Soar",
         }
     }
 
@@ -67,6 +73,8 @@ impl ProtocolKind {
             Self::Tots => "ToTS",
             Self::Wdtt => "WDTToR (WDTT)",
             Self::Mrtt => "MRTT (TURN VK/MAX)",
+            Self::Jorey => "Jorey",
+            Self::Soar => "Soar",
         }
     }
 
@@ -78,6 +86,8 @@ impl ProtocolKind {
             Self::Tots => "Endlad2/ToTS",
             Self::Wdtt => "Endlad2/wdtt-rslib",
             Self::Mrtt => "Endlad2/MRTT",
+            Self::Jorey => "Endlad2/Jorey",
+            Self::Soar => "getlantern/soar-rs",
         }
     }
 
@@ -89,6 +99,8 @@ impl ProtocolKind {
             Self::Tots => "ToTS: multi-provider transport (VK, Jazz, Ya Docs, Mail Docs, Cups).",
             Self::Wdtt => "WDTToR: WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
             Self::Mrtt => "MRTT: туннель через TURN-серверы звонков VK и MAX.",
+            Self::Jorey => "Jorey: TCP-туннель через TLS.",
+            Self::Soar => "Soar: TCP-туннель через DNS.",
         }
     }
 
@@ -100,6 +112,8 @@ impl ProtocolKind {
             Self::Tots => crate::core_manager::tots_asset_name(),
             Self::Wdtt => crate::core_manager::wdtt_asset_name(),
             Self::Mrtt => crate::core_manager::mrtt_asset_name(),
+            Self::Jorey => crate::core_manager::jorey_asset_name(),
+            Self::Soar => crate::soar::BINARY,
         }
     }
 
@@ -111,6 +125,8 @@ impl ProtocolKind {
             Self::Tots => crate::core_manager::tots_local_filename(),
             Self::Wdtt => crate::core_manager::wdtt_local_filename(),
             Self::Mrtt => crate::core_manager::mrtt_local_filename(),
+            Self::Jorey => crate::core_manager::jorey_local_filename(),
+            Self::Soar => crate::soar::BINARY,
         }
     }
 }
@@ -158,20 +174,20 @@ pub fn supported_protocols() -> Vec<serde_json::Value> {
             "coreAsset": crate::core_manager::tots_asset_name(),
         }),
         serde_json::json!({
-            "id": "WDTToR",
-            "displayName": "WDTToR (WDTT)",
-            "repo": "Endlad2/wdtt-rslib",
-            "realtime": true,
-            "description": "WireGuard поверх TURN/DTLS, совместим с сервером WDTT.",
-            "coreAsset": crate::core_manager::wdtt_asset_name(),
+            "id": ProtocolKind::Jorey.id(),
+            "displayName": ProtocolKind::Jorey.display_name(),
+            "repo": ProtocolKind::Jorey.repo(),
+            "realtime": false,
+            "description": ProtocolKind::Jorey.description(),
+            "coreAsset": ProtocolKind::Jorey.core_asset(),
         }),
         serde_json::json!({
-            "id": "MRTT",
-            "displayName": "MRTT (TURN VK/MAX)",
-            "repo": "Endlad2/MRTT",
-            "realtime": true,
-            "description": "Туннель через TURN-серверы звонков VK и MAX; личный MAX или серверная привязка.",
-            "coreAsset": crate::core_manager::mrtt_asset_name(),
+            "id": ProtocolKind::Soar.id(),
+            "displayName": ProtocolKind::Soar.display_name(),
+            "repo": ProtocolKind::Soar.repo(),
+            "realtime": false,
+            "description": ProtocolKind::Soar.description(),
+            "coreAsset": ProtocolKind::Soar.core_asset(),
         }),
     ]
 }
@@ -195,6 +211,8 @@ pub fn settings_keys_for(kind: ProtocolKind) -> Vec<&'static str> {
             "ipRoutingMode", "ipRoutingIps",
         ],
         ProtocolKind::Rovs => vec!["rovsSettings"],
+        ProtocolKind::Jorey => vec!["ipRoutingMode", "ipRoutingIps"],
+        ProtocolKind::Soar => Vec::new(),
         ProtocolKind::Tots => vec![
             "totsWorkers", "autoApiWorkers", "totsMtu", "totsRelayOnly",
             "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
@@ -236,6 +254,8 @@ pub fn build_args(
         ProtocolKind::Tots => build_tots_args(config, settings)?,
         ProtocolKind::Wdtt => build_wdtt_args(config, settings)?,
         ProtocolKind::Mrtt => build_mrtt_args(config, settings, listen_port, &crate::state::app_dir()?)?,
+        ProtocolKind::Jorey => Vec::new(),
+        ProtocolKind::Soar => crate::soar::Profile::from_link(&config.raw_link)?.args(listen_port),
     })
 }
 
@@ -1093,6 +1113,8 @@ pub fn link_placeholder(kind: ProtocolKind) -> &'static str {
         ProtocolKind::Tots => "tots://<base64url-json>",
         ProtocolKind::Wdtt => "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2",
         ProtocolKind::Mrtt => "mrtt://<base64url>",
+        ProtocolKind::Jorey => "jorey://<base64url>",
+        ProtocolKind::Soar => "soar://<base64url>",
     }
 }
 
@@ -1309,19 +1331,10 @@ mod mrtt_tests {
     }
 
     #[test]
-    fn mrtt_is_advertised_to_the_ui() {
-        let protocols = supported_protocols();
-        let mrtt = protocols
-            .iter()
-            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("MRTT"))
-            .expect("MRTT must be advertised");
-        assert_eq!(mrtt.get("repo").and_then(|v| v.as_str()), Some("Endlad2/MRTT"));
-        assert!(!mrtt
-            .get("coreAsset")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .is_empty());
-        assert_eq!(link_placeholder(ProtocolKind::Mrtt), "mrtt://<base64url>");
+    fn retired_protocols_are_not_advertised() {
+        for entry in supported_protocols() {
+            assert!(!matches!(entry["id"].as_str(), Some("WDTToR" | "MRTT")));
+        }
     }
 
     #[test]
@@ -1587,34 +1600,6 @@ mod wdtt_tests {
             name: "test".into(),
             raw_link: link.into(),
         }
-    }
-
-    #[test]
-    fn wdtt_is_advertised_to_the_ui() {
-        let protocols = supported_protocols();
-        let wdtt = protocols
-            .iter()
-            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("WDTToR"))
-            .expect("WDTToR must be advertised");
-        assert_eq!(
-            wdtt.get("displayName").and_then(|v| v.as_str()),
-            Some("WDTToR (WDTT)"),
-            "UI label must be «WDTToR (WDTT)»"
-        );
-        assert_eq!(
-            wdtt.get("repo").and_then(|v| v.as_str()),
-            Some("Endlad2/wdtt-rslib")
-        );
-        assert!(!wdtt
-            .get("coreAsset")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .is_empty());
-        // The link placeholder shown in the add-config dialog.
-        assert_eq!(
-            link_placeholder(ProtocolKind::Wdtt),
-            "wdtt://host:56000:56001:9000:пароль:хеш1,хеш2"
-        );
     }
 
     #[test]

@@ -107,26 +107,43 @@ build_core() (
 )
 
 # Endlad2's Linux workflows build rust-client's client binary in release mode.
-build_core csqtt-core 181a0d9f162bb8040c255496af0aeb14828e612e \
-    2e658ce1225c691b93430efdd15cc0832fe91f208585103a23b2305a925d58c1 csqtt-client
-build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
-    58fb9d29c5a12f3ab44260a90d22fbb53714c2d620f6eb5a64a189a1ec1927a7 csqttr-client
-build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
-    f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
+core_cache=${LALUNE_OPENWRT_CORE_CACHE:-}
+if [ -n "$core_cache" ] && [ -s "$core_cache" ]; then
+    cp "$core_cache" "$work/openwrt-cores.zip"
+    unzip -q "$work/openwrt-cores.zip" -d "$work"
+else
+    build_core csqtt-core 181a0d9f162bb8040c255496af0aeb14828e612e \
+        2e658ce1225c691b93430efdd15cc0832fe91f208585103a23b2305a925d58c1 csqtt-client
+    build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
+        58fb9d29c5a12f3ab44260a90d22fbb53714c2d620f6eb5a64a189a1ec1927a7 csqttr-client
+    build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
+        f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
+    build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
 
-# ToTS и WDTToR собираются из исходников тем же тулчейном, что и ядра CSQTT.
-source "$backend_dir/build-thirdparty-cores.sh"
-build_tots_core "$work/tots-openwrt"
-build_wdtt_core "$work/wdtt-core"
+    # ToTS собираются из исходников тем же тулчейном, что и ядра CSQTT.
+    source "$backend_dir/build-thirdparty-cores.sh"
+    build_tots_core "$work/tots-openwrt"
+    (
+        export CARGO_TARGET_DIR="$cache/target-soar"
+        build --manifest-path "$backend_dir/../../Core/Soar/Cargo.toml" --bin lalune-soar
+        install -m 755 "$CARGO_TARGET_DIR/$rust_target/release/lalune-soar" "$work/lalune-soar"
+    )
+    verify_mipsel "$work/lalune-soar"
 
-(
-    cd "$work"
-    zip -9 -X openwrt-cores.zip \
-        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client
-    unzip -t openwrt-cores.zip
-)
+    (
+        cd "$work"
+        zip -9 -X openwrt-cores.zip \
+            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar
+        unzip -t openwrt-cores.zip
+    )
+
+    if [ -n "$core_cache" ]; then
+        mkdir -p "$(dirname "$core_cache")"
+        cp "$work/openwrt-cores.zip" "$core_cache"
+    fi
+fi
+
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
 export CARGO_TARGET_DIR="$cache/target-backend"
 cd "$backend_dir"
@@ -148,6 +165,6 @@ cp "$LALUNE_OPENWRT_CORES" output/lalune-openwrt-cores-ramips.zip
     verify_mipsel "$lean_binary"
     install -m 755 "$lean_binary" output/lalune-openwrt-backend-ramips-lean
 )
-for core in csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client; do
+for core in csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar; do
     install -m 755 "$work/$core" "output/$core-ramips"
 done

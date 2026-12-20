@@ -69,8 +69,10 @@ fetch() {
     local -a sources=("$url")
 
     if [ -f "$destination" ]; then
-        printf '%s  %s\n' "$expected_sha" "$destination" | sha256sum --check
-        return
+        if printf '%s  %s\n' "$expected_sha" "$destination" | sha256sum --check; then
+            return
+        fi
+        log "Replacing invalid cached archive: ${destination##*/}"
     fi
 
     if [ -n "$fallback" ]; then
@@ -80,7 +82,7 @@ fetch() {
         log "Downloading ${destination##*/} from $source"
         if curl --fail --location --silent --show-error \
             --proto '=https' --proto-redir '=https' \
-            --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 3 --retry-max-time 60 \
+            --connect-timeout 15 --max-time 360 --retry 2 --retry-delay 3 --retry-max-time 420 \
             --output "$work/download" "$source" &&
             printf '%s  %s\n' "$expected_sha" "$work/download" | sha256sum --check; then
             mv -- "$work/download" "$destination"
@@ -95,8 +97,11 @@ fetch() {
 # ---- pinned zig --------------------------------------------------------
 zig_version=0.13.0
 zig_archive="zig-linux-x86_64-$zig_version.tar.xz"
-fetch "https://ziglang.org/download/$zig_version/$zig_archive" "$cache/$zig_archive" \
-    d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+# Use a listed Zig mirror first. The pinned release digest is checked for
+# downloads and cache hits alike, regardless of which host supplied the file.
+fetch "https://pkg.hexops.org/zig/$zig_archive?source=lalune-ci" "$cache/$zig_archive" \
+    d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea \
+    "https://ziglang.org/download/$zig_version/$zig_archive"
 zig_dir="$cache/zig-linux-x86_64-$zig_version"
 if [ ! -d "$zig_dir" ]; then
     tar -xJf "$cache/$zig_archive" -C "$cache"
@@ -225,27 +230,44 @@ build_core() (
 )
 
 # Same three source revisions as the aarch64/ramips builds.
-build_core csqtt-core 181a0d9f162bb8040c255496af0aeb14828e612e \
-    2e658ce1225c691b93430efdd15cc0832fe91f208585103a23b2305a925d58c1 csqtt-client
-build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
-    58fb9d29c5a12f3ab44260a90d22fbb53714c2d620f6eb5a64a189a1ec1927a7 csqttr-client
-build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
-    f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
+core_cache=${LALUNE_OPENWRT_CORE_CACHE:-}
+if [ -n "$core_cache" ] && [ -s "$core_cache" ]; then
+    cp "$core_cache" "$work/openwrt-cores.zip"
+    unzip -q "$work/openwrt-cores.zip" -d "$work"
+else
+    build_core csqtt-core 181a0d9f162bb8040c255496af0aeb14828e612e \
+        2e658ce1225c691b93430efdd15cc0832fe91f208585103a23b2305a925d58c1 csqtt-client
+    build_core csqttr-core afab4c1f279c3e132699130b95184e628f7dda1c \
+        58fb9d29c5a12f3ab44260a90d22fbb53714c2d620f6eb5a64a189a1ec1927a7 csqttr-client
+    build_core csqtt-core eda00fce6343430b40413da01791946dccb9c6ff \
+        f1c7427b4bd67ecb181c2a01eeb3455bb8959bedbe91dd29ef08650a7c10f530 csqtt-219
 
-build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
+    build_core RoVS e32ec8b2a4567270d1dac73cf50d5e7ad83d131b "" rovs-client
 
-# ToTS и WDTToR собираются из исходников тем же тулчейном (zig + build-std),
-# что и ядра CSQTT.
-source "$backend_dir/build-thirdparty-cores.sh"
-build_tots_core "$work/tots-openwrt"
-build_wdtt_core "$work/wdtt-core"
+    # ToTS собираются из исходников тем же тулчейном (zig + build-std),
+    # что и ядра CSQTT.
+    source "$backend_dir/build-thirdparty-cores.sh"
+    build_tots_core "$work/tots-openwrt"
+    (
+        export CARGO_TARGET_DIR="$cache/target-soar"
+        build --manifest-path "$backend_dir/../../Core/Soar/Cargo.toml" --bin lalune-soar
+        install -m 755 "$CARGO_TARGET_DIR/$rust_target/release/lalune-soar" "$work/lalune-soar"
+    )
+    verify_elf "$work/lalune-soar"
 
-(
-    cd "$work"
-    zip -9 -X openwrt-cores.zip \
-        csqtt-client csqttr-client csqtt-219 tots-openwrt wdtt-core rovs-client
-    unzip -t openwrt-cores.zip
-)
+    (
+        cd "$work"
+        zip -9 -X openwrt-cores.zip \
+            csqtt-client csqttr-client csqtt-219 tots-openwrt rovs-client lalune-soar
+        unzip -t openwrt-cores.zip
+    )
+
+    if [ -n "$core_cache" ]; then
+        mkdir -p "$(dirname "$core_cache")"
+        cp "$work/openwrt-cores.zip" "$core_cache"
+    fi
+fi
+
 export LALUNE_OPENWRT_CORES="$work/openwrt-cores.zip"
 export CARGO_TARGET_DIR="$cache/target-backend-$abi"
 cd "$backend_dir"
@@ -275,6 +297,11 @@ if [ "$ok" != 1 ]; then
     fail "backend did not answer /ping"
 fi
 curl -fsS http://127.0.0.1:1062/core/protocols -o "$smoke_home/protocols.json"
+# The Soar SOCKS5 binary ships for every ABI. The backend advertises the
+# integrated TUN mode only on targets with Rust's 64-bit atomics.
+unzip -p "$LALUNE_OPENWRT_CORES" lalune-soar > "$smoke_home/lalune-soar"
+verify_elf "$smoke_home/lalune-soar"
+rustc "+$rust_toolchain" --print cfg --target "$rust_target" > "$smoke_home/target-cfg"
 python3 - "$smoke_home" <<'PY'
 import json, sys
 home = sys.argv[1]
@@ -283,8 +310,11 @@ assert ping.get("ok") and ping.get("platform") == "openwrt", ping
 protocols = json.load(open(home + "/protocols.json"))
 ids = sorted(p["id"] for p in protocols)
 assert all(p.get("bundled") for p in protocols), protocols
-# Все пять ядер собираются из исходников для каждого ABI.
-expected = sorted(["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS", "WDTToR"])
+expected = ["CSQTT", "CSQTT 2.1.9", "CSQTTR", "RoVS", "ToTS"]
+with open(home + "/target-cfg") as cfg:
+    if 'target_has_atomic="64"' in cfg.read().splitlines():
+        expected.append("Soar")
+expected.sort()
 assert ids == expected, (ids, expected)
 print("smoke OK:", ping.get("arch"), ids)
 PY

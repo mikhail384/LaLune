@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import 'dart:async';
-import 'dart:ui' as ui;
 import '../theme/effect_budget.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -25,6 +24,7 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
   final _viewport = GlobalKey();
   Timer? _timer;
   StreamSubscription<UserAccelerometerEvent>? _motion;
+  bool _scrolling = false;
   bool _enabled = false;
   bool _mobile = false;
 
@@ -60,6 +60,7 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
     }
     if (_timer != null) return;
     _timer = Timer.periodic(Duration(milliseconds: _Field.frameMs), (_) {
+      if (compactEffects && _scrolling) return;
       final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
       Rect? bounds(GlobalKey key) {
@@ -149,7 +150,19 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        NotificationListener<ScrollNotification>(
+          onNotification: (event) {
+            if (event.depth == 0 && event.metrics.axis == Axis.vertical) {
+              if (event is ScrollStartNotification) _scrolling = true;
+              if (event is ScrollEndNotification) _scrolling = false;
+            }
+            return false;
+          },
+          child: _SnowScope(
+            field: _enabled ? _field : null,
+            child: widget.child,
+          ),
+        ),
         if (_enabled)
           Positioned.fill(
             child: IgnorePointer(
@@ -174,7 +187,46 @@ class _Flake {
   final bool loose;
 }
 
-class _Bank {
+class _SnowScope extends InheritedWidget {
+  const _SnowScope({required this.field, required super.child});
+  final _Field? field;
+  @override
+  bool updateShouldNotify(_SnowScope old) => field != old.field;
+}
+
+// The bank shares the card's scroll transform. Only falling particles use
+// viewport coordinates, so a slow simulation cannot delay the bank.
+class SnowCard extends StatelessWidget {
+  const SnowCard.traffic({required this.child, super.key}) : index = 0;
+  const SnowCard.profiles({required this.child, super.key}) : index = 1;
+  final Widget child;
+  final int index;
+  @override
+  Widget build(BuildContext context) {
+    final field =
+        context.dependOnInheritedWidgetOfExactType<_SnowScope>()?.field;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        child,
+        if (field != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            height: field.limit,
+            top: -field.limit,
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(painter: _BankPainter(field.banks[index])),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _Bank extends ChangeNotifier {
   _Bank(int seed) {
     // Stable overlapping mounds, tapered to meet the rounded card corners.
     final rng = math.Random(seed);
@@ -200,9 +252,13 @@ class _Bank {
 
   static const count = 90;
   final profile = List.filled(count, 0.0);
-  ui.Picture? picture;
-  Rect? cachedRect;
-  bool dirty = true;
+  bool dirty = false;
+  void flush() {
+    if (!dirty) return;
+    dirty = false;
+    notifyListeners();
+  }
+
   Rect? rect;
   final heights = List.filled(count, 0.0);
   double get pitch => (rect!.width - 32) / (heights.length - 1);
@@ -236,7 +292,7 @@ class _Field extends ChangeNotifier {
   @override
   void dispose() {
     for (final bank in banks) {
-      bank.picture?.dispose();
+      bank.dispose();
     }
     super.dispose();
   }
@@ -269,6 +325,9 @@ class _Field extends ChangeNotifier {
           );
         }
       }
+    }
+    for (final bank in banks) {
+      bank.flush();
     }
     notifyListeners();
   }
@@ -371,6 +430,9 @@ class _Field extends ChangeNotifier {
       }
       return false;
     });
+    for (final bank in banks) {
+      bank.flush();
+    }
     notifyListeners();
   }
 
@@ -387,30 +449,25 @@ class _SnowPainter extends CustomPainter {
     for (final f in field.flakes) {
       canvas.drawCircle(Offset(f.x, f.y), f.r, paint);
     }
-    for (final b in field.banks) {
-      final r = b.rect;
-      if (r == null || r.width <= 32 || r.top < 0 || r.top > size.height) {
-        continue;
-      }
-      if (!b.dirty && b.cachedRect == r && b.picture != null) {
-        canvas.drawPicture(b.picture!);
-        continue;
-      }
-      final recorder = ui.PictureRecorder();
-      _recordBank(Canvas(recorder), b, r);
-      b.picture?.dispose();
-      b.picture = recorder.endRecording();
-      b.cachedRect = r;
-      b.dirty = false;
-      canvas.drawPicture(b.picture!);
-    }
   }
 
-  void _recordBank(Canvas canvas, _Bank b, Rect r) {
+  @override
+  bool shouldRepaint(_SnowPainter old) => field != old.field;
+}
+
+class _BankPainter extends CustomPainter {
+  _BankPainter(this.b) : super(repaint: b);
+  final _Bank b;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 32 || size.isEmpty) return;
+    final r = Offset.zero & size;
+    final pitch = (size.width - 32) / (b.heights.length - 1);
+    Offset point(int i) => Offset(16 + i * pitch, size.height - b.heights[i]);
     final paint = Paint();
-    final path = Path()..moveTo(r.left + 16, r.top);
+    final path = Path()..moveTo(r.left + 16, r.bottom);
     for (int i = 0; i < b.heights.length - 1; i++) {
-      final a = b.point(i), next = b.point(i + 1);
+      final a = point(i), next = point(i + 1);
       path.quadraticBezierTo(
         a.dx,
         a.dy,
@@ -418,7 +475,7 @@ class _SnowPainter extends CustomPainter {
         (a.dy + next.dy) / 2,
       );
     }
-    path.lineTo(r.right - 16, r.top);
+    path.lineTo(r.right - 16, r.bottom);
     final crest = Path.from(path);
     path.close();
     paint.shader = const LinearGradient(
@@ -426,9 +483,7 @@ class _SnowPainter extends CustomPainter {
       end: Alignment.bottomCenter,
       colors: [Colors.white, Color(0xFFF3FAFF), Color(0xE2B1D7ED)],
       stops: [0, .62, 1],
-    ).createShader(
-      Rect.fromLTWH(r.left, r.top - field.limit, r.width, field.limit),
-    );
+    ).createShader(Rect.fromLTWH(r.left, 0, r.width, size.height));
     canvas.drawPath(path, paint);
     canvas.save();
     canvas.clipPath(path);
@@ -439,10 +494,14 @@ class _SnowPainter extends CustomPainter {
         ..strokeWidth = 2.4
         ..color = const Color(0xEFFFFFFF),
     );
+    if (compactEffects) {
+      canvas.restore();
+      return;
+    }
     final glint = Paint()..color = const Color(0x99FFFFFF);
     for (var i = 3; i < b.heights.length; i += 4) {
       if (b.heights[i] < 4) continue;
-      final top = b.point(i);
+      final top = point(i);
       canvas.drawCircle(
         top + Offset(0, 1.8 + (i % 5) * .49),
         i % 3 == 0 ? 0.72 : 0.46,
@@ -453,5 +512,5 @@ class _SnowPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SnowPainter old) => field != old.field;
+  bool shouldRepaint(_BankPainter old) => b != old.b;
 }
