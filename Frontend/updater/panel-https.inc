@@ -75,11 +75,32 @@ CONF
     echo 'LALUNE_PROGRESS|94|Запрашиваем сертификат Let’s Encrypt…'
     http_vhost '404' > "$nginx_file"
     if ! apply_nginx; then restore_nginx; return 1; fi
+    local challenge="$acme/.well-known/acme-challenge" probe attempt reply
+    install -d -m 0755 "$acme/.well-known" "$challenge"
+    # Wait for the new nginx workers to serve the actual challenge path.
+    probe=$(openssl rand -hex 24)
+    printf '%s' "$probe" > "$challenge/$probe"
+    chmod 0644 "$challenge/$probe"
+    for attempt in 1 2 3 4 5; do
+      reply=$(curl --noproxy '*' -fs --max-time 3 --resolve "$name:80:127.0.0.1" \
+        "http://$name/.well-known/acme-challenge/$probe" || true)
+      [ "$reply" != "$probe" ] || break
+      sleep 1
+    done
+    rm -f -- "$challenge/$probe"
+    if [ "$reply" != "$probe" ]; then
+      restore_nginx
+      echo "Nginx не отдаёт проверочный файл для $name на порту 80. Проверь виртуальный хост и права на $challenge."
+      return 1
+    fi
     cert_name="lalune-$name"
     if ! "$certbot" certonly --non-interactive --agree-tos --register-unsafely-without-email \
-          --webroot -w "$acme" --cert-name "$cert_name" "${identity[@]}"; then
+          --webroot -w "$acme" --cert-name "$cert_name" "${identity[@]}" > "$work/certbot.log" 2>&1; then
       restore_nginx
-      echo 'Let’s Encrypt не подтвердил адрес. Проверь DNS и входящие TCP-порты 80 и 443.'
+      echo "Локальная проверка прошла. Certbot не смог получить сертификат для $name."
+      if ! grep -Ei '^[[:space:]]*(Type|Detail|Domain):' "$work/certbot.log"; then
+        head -n 3 "$work/certbot.log"
+      fi
       return 1
     fi
     cert="/etc/letsencrypt/live/$cert_name"
