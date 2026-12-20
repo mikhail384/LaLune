@@ -755,7 +755,9 @@ class LaLuneVpnService : VpnService() {
             packetTransport = transport
             val fdSocketName = "lalune-${UUID.randomUUID().toString().replace("-", "")}"
             val coreTunReady = CompletableDeferred<Boolean>()
-            LocalServerSocket(fdSocketName).use { server ->
+            // Android 7 local sockets have close() but do not implement Closeable.
+            val server = LocalServerSocket(fdSocketName)
+            try {
                 val jsonArgs = runtime.optJSONArray("args") ?: JSONArray()
                 val args = MutableList(jsonArgs.length()) { jsonArgs.optString(it) }
                 args += if (joreyLink == null) listOf("--tun-fd-socket", fdSocketName) else listOf(fdSocketName)
@@ -792,12 +794,15 @@ class LaLuneVpnService : VpnService() {
                         }
                     })) return false
                 val handoff = scope.async {
-                    server.accept().use { socket ->
+                    val socket = server.accept()
+                    try {
                         if (socket.peerCredentials.uid != android.os.Process.myUid()) {
                             throw IOException("unexpected packet core socket peer")
                         }
                         socket.setFileDescriptorsForSend(arrayOf(coreFd))
                         socket.outputStream.write(1)
+                    } finally {
+                        socket.close()
                     }
                 }
                 try {
@@ -807,6 +812,8 @@ class LaLuneVpnService : VpnService() {
                 } finally {
                     handoff.cancel()
                 }
+            } finally {
+                server.close()
             }
             if (withTimeoutOrNull(15_000) { coreTunReady.await() } != true) {
                 throw IOException("$protocol did not confirm packet transport readiness")
