@@ -684,7 +684,7 @@ class LaLuneVpnService : VpnService() {
                 tunEstablished = true
                 val generation = tunnelGeneration
                 bridgeJobs += scope.launch {
-                    readTun(iface, generation) { buf, size -> writePacket(transport, buf, size) }
+                    readTun(iface, generation) { buf, size -> writePacket(transport, buf, size, datagram = true) }
                 }
                 notifyLog(this, "[VPN] $snapshotProtocol TUN connected; IP=$tunIP MTU=$tunMtu")
                 return true
@@ -745,8 +745,12 @@ class LaLuneVpnService : VpnService() {
         val coreFd = FileDescriptor()
         var ok = false
         try {
-            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or OsConstants.SOCK_CLOEXEC, 0, localFd, coreFd)
-            Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+            // Linux ABI on Android ARM and x86. SOCK_CLOEXEC became public at API 29.
+            val cloexec = if (Build.VERSION.SDK_INT >= 29) OsConstants.SOCK_CLOEXEC else 0x80000
+            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM or cloexec, 0, localFd, coreFd)
+            if (Build.VERSION.SDK_INT >= 30) {
+                Os.fcntlInt(localFd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+            }
             val transport = ParcelFileDescriptor.dup(localFd)
             packetTransport = transport
             val fdSocketName = "lalune-${UUID.randomUUID().toString().replace("-", "")}"
@@ -842,7 +846,7 @@ class LaLuneVpnService : VpnService() {
                     }
                     val transport = packetTransport
                     if (transport != null) {
-                        if (!writePacket(transport, packet, packet.size)) throw IOException("transport busy")
+                        if (!writePacket(transport, packet, packet.size, datagram = true)) throw IOException("transport busy")
                     } else {
                         val socket = udpSocket ?: throw IOException("transport missing")
                         socket.send(DatagramPacket(packet, packet.size))
@@ -863,14 +867,22 @@ class LaLuneVpnService : VpnService() {
         return true
     }
 
-    private fun readPacket(fd: FileDescriptor, buf: ByteArray): Int = try {
-        Os.read(fd, buf, 0, buf.size)
+    // Older Android lacks public fcntlInt. Apply Linux MSG_DONTWAIT per
+    // datagram so the core endpoint stays blocking and TUN uses read/write.
+    private val msgDontWait = 0x40
+
+    private fun readPacket(fd: FileDescriptor, buf: ByteArray, datagram: Boolean = false): Int = try {
+        if (datagram && Build.VERSION.SDK_INT < 30) {
+            Os.recvfrom(fd, buf, 0, buf.size, msgDontWait, null)
+        } else Os.read(fd, buf, 0, buf.size)
     } catch (e: ErrnoException) {
         if (e.errno == OsConstants.EAGAIN || e.errno == OsConstants.EINTR) 0 else throw e
     }
 
-    private fun writePacket(fd: ParcelFileDescriptor, buf: ByteArray, size: Int): Boolean = try {
-        Os.write(fd.fileDescriptor, buf, 0, size) == size
+    private fun writePacket(fd: ParcelFileDescriptor, buf: ByteArray, size: Int, datagram: Boolean = false): Boolean = try {
+        if (datagram && Build.VERSION.SDK_INT < 30) {
+            Os.sendto(fd.fileDescriptor, buf, 0, size, msgDontWait, null, 0) == size
+        } else Os.write(fd.fileDescriptor, buf, 0, size) == size
     } catch (e: ErrnoException) {
         if (e.errno == OsConstants.EAGAIN || e.errno == OsConstants.EINTR || e.errno == OsConstants.ENOBUFS) {
             false // Best effort, like the UDP bridge.
@@ -911,7 +923,7 @@ class LaLuneVpnService : VpnService() {
                 if (!waitForPacket(poll)) continue
                 tunnelMutex.withLock {
                     if (!isRunning) return
-                    val n = readPacket(fd, buf)
+                    val n = readPacket(fd, buf, datagram = true)
                     // Keep draining the core even with no TUN so it never stalls.
                     if (n > 0 && tunEstablished) vpnInterface?.let { writeToTun(it, buf, n) }
                 }
