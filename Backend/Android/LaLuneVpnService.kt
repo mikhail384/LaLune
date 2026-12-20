@@ -134,6 +134,20 @@ class LaLuneVpnService : VpnService() {
         @Volatile var snapshotMessage: String = ""
         @Volatile private var activeService: LaLuneVpnService? = null
 
+        fun killSwitch(context: Context): Boolean =
+            context.getSharedPreferences("vpn_policy", Context.MODE_PRIVATE).getBoolean("kill", false)
+
+        fun setKillSwitch(context: Context, enabled: Boolean) {
+            context.getSharedPreferences("vpn_policy", Context.MODE_PRIVATE).edit()
+                .putBoolean("kill", enabled).apply()
+            activeService?.let {
+                if (!enabled && it.guard != null) {
+                    if (it.isRunning) it.clearGuard() else it.stopFlow()
+                }
+                else it.tunnelUpdates.trySend(Unit)
+            }
+        }
+
         fun probeTunnelLatency(configId: Long): Long? = activeService?.measureLatency(configId)
 
         fun notifyStatus(
@@ -227,11 +241,48 @@ class LaLuneVpnService : VpnService() {
                 isRunning = true
                 snapshotTunnelSleeping = false
                 publishState("connecting", false, "Подключение")
+                holdTraffic()
                 startFlow()
             }
             "STOP", ACTION_STOP -> stopFlow()
         }
         return START_STICKY
+    }
+
+    @Volatile private var guard: ParcelFileDescriptor? = null
+
+    // Replace the VPN before closing the failed transport. No packet reader
+    // is attached to this interface. The core itself must be able to retry.
+    private fun holdTraffic(): Boolean {
+        if (!killSwitch(this) || stopping) return false
+        if (guard != null) return true
+        guard = runCatching {
+            Builder().setSession("LaLune · Kill Switch")
+                .addAddress("192.0.2.1", 32).addRoute("0.0.0.0", 0)
+                .addAddress("fd00:1::1", 128).addRoute("::", 0)
+                .addDisallowedApplication(packageName).establish()
+        }.getOrNull()
+        if (guard == null) notifyLog(this, "[VPN] Не удалось включить блокировку трафика")
+        return guard != null
+    }
+
+    private fun clearGuard() {
+        runCatching { guard?.close() }
+        guard = null
+    }
+
+    private fun onTunnelFailure() {
+        if (!isRunning || stopping) return
+        if (!holdTraffic()) return stopFlow()
+        isRunning = false
+        flowJob?.cancel()
+        notificationTickerJob?.cancel()
+        scope.launch {
+            tunnelMutex.withLock { releaseSessionLocked() }
+            withContext(Dispatchers.Main) {
+                if (!stopping && !isRunning) publishState("error", false, "Kill Switch · Трафик заблокирован")
+            }
+        }
     }
 
     private fun startFlow() {
@@ -273,7 +324,7 @@ class LaLuneVpnService : VpnService() {
                     tunnelUpdates.trySend(Unit)
                 } else if (isRunning) {
                     publishState("error", false, "Не удалось запустить $snapshotProtocol")
-                    withContext(Dispatchers.Main) { stopFlow() }
+                    withContext(Dispatchers.Main) { onTunnelFailure() }
                 }
             } else {
                 val logsFile = File(filesDir, "la-lune/logs.log")
@@ -425,7 +476,7 @@ class LaLuneVpnService : VpnService() {
     private suspend fun reconcileTunnel(): Boolean = tunnelMutex.withLock {
         if (!isRunning || !coreReady) return@withLock true
         val routing = readRoutingSettings()
-        val autoSleep = routing.optBoolean(SETTING_AUTO_SLEEP, true)
+        val autoSleep = !killSwitch(this) && routing.optBoolean(SETTING_AUTO_SLEEP, true)
         autoSleepEnabled = autoSleep
         val interactive = isDeviceInteractive()
 
@@ -446,9 +497,8 @@ class LaLuneVpnService : VpnService() {
         }
 
         if (tunEstablished && soarTun != 0L && !SoarTunNative.tunRunning(soarTun)) {
-            teardownTunnelOnlyLocked("Soar TUN bridge stopped")
             publishState("error", false, "Мост TUN для Soar завершился")
-            scope.launch(Dispatchers.Main) { stopFlow() }
+            scope.launch(Dispatchers.Main) { onTunnelFailure() }
             return@withLock true
         }
 
@@ -462,7 +512,7 @@ class LaLuneVpnService : VpnService() {
         if (!establishTunLocked(routing)) {
             if (isRunning && packetRuntime != null && !snapshotConnected) {
                 publishState("error", false, "Не удалось создать TUN для $snapshotProtocol")
-                scope.launch(Dispatchers.Main) { stopFlow() }
+                scope.launch(Dispatchers.Main) { onTunnelFailure() }
                 return@withLock true
             }
             // Keep retrying, but never report the tunnel as asleep while the
@@ -607,6 +657,7 @@ class LaLuneVpnService : VpnService() {
                 return false
             }
 
+            clearGuard()
             if (isSoar) {
                 val handle = runCatching {
                     val port = SoarNative.port(soarProxy)
@@ -678,6 +729,7 @@ class LaLuneVpnService : VpnService() {
             true
         } catch (e: Exception) {
             Log.e(TAG, "establishTun: ${e.message}", e)
+            if (isRunning) holdTraffic()
             teardownTunnelOnlyLocked("establish failed")
             false
         }
@@ -729,7 +781,7 @@ class LaLuneVpnService : VpnService() {
                                 plain.startsWith("JOREY_TUN_READY ") -> coreTunReady.complete(true)
                             line.contains("[CORE] process exited") -> {
                                 if (!coreTunReady.complete(false) && joreyLink != null && isRunning) {
-                                    scope.launch(Dispatchers.Main) { stopFlow() }
+                                    scope.launch(Dispatchers.Main) { onTunnelFailure() }
                                 }
                             }
                             line.startsWith("Error:") -> coreTunReady.complete(false)
@@ -925,6 +977,7 @@ class LaLuneVpnService : VpnService() {
     private fun stopFlow() {
         if (stopping) return
         stopping = true
+        clearGuard()
         isRunning = false
         flowJob?.cancel()
         notificationTickerJob?.cancel()
@@ -958,6 +1011,7 @@ class LaLuneVpnService : VpnService() {
 
     override fun onDestroy() {
         isRunning = false
+        clearGuard()
         unregisterReceiver(sleepReceiver)
         tunnelUpdates.close()
         scope.cancel()
@@ -1006,6 +1060,7 @@ class LaLuneVpnService : VpnService() {
         val isTots = snapshotProtocol.equals(CoreManager.PROTO_TOTS, ignoreCase = true)
         val workers = snapshotTotsWorkers
         val text = when (connectionState) {
+            "error" -> connectionMessage
             "checking" -> "Проверка"
             "connected" -> when {
                 snapshotTunnelSleeping -> MESSAGE_SLEEPING

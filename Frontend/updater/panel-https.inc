@@ -85,10 +85,11 @@ CONF
     cert="/etc/letsencrypt/live/$cert_name"
   fi
   cert_name="${cert##*/}"
-  if ! bash "$work/LaLune-Panel/install-terminal.sh" "$ROVS_SSH_PORT"; then
-    restore_nginx
-    echo 'Не удалось запустить встроенный терминал.'
-    return 1
+  local terminal_proxy='return 503;'
+  if bash "$work/LaLune-Panel/install-terminal.sh" "$ROVS_SSH_PORT"; then
+    terminal_proxy="proxy_pass http://127.0.0.1:$(cat /etc/lalune-panel/terminal.port)/;"
+  else
+    echo 'Панель будет доступна без терминала. Не удалось запустить ttyd.'
   fi
   local password bearer route_id
   route_id=$(openssl rand -hex 16)
@@ -126,7 +127,7 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header Authorization "";
         proxy_read_timeout 3600s;
-        proxy_pass http://127.0.0.1:7681;
+        $terminal_proxy
     }
     location ^~ /config/ {
         auth_basic off;
@@ -193,7 +194,10 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now lalune-certbot-renew.timer
   sed -i '/^PANEL_PUBLIC_URL=/d; /^PANEL_TERMINAL_URL=/d' /etc/lalune-panel/server.env
-  printf 'PANEL_PUBLIC_URL=%s\nPANEL_TERMINAL_URL=%s/terminal/\n' "$url" "$url" >> /etc/lalune-panel/server.env
+  printf 'PANEL_PUBLIC_URL=%s\n' "$url" >> /etc/lalune-panel/server.env
+  if [[ "$terminal_proxy" == proxy_pass* ]]; then
+    printf 'PANEL_TERMINAL_URL=%s/terminal/\n' "$url" >> /etc/lalune-panel/server.env
+  fi
   systemctl restart lalune-panel.service
   printf 'LALUNE_PANEL|%s|%s|%s\n' "$(printf admin | base64 -w0)" \
          "$(printf '%s' "$password" | base64 -w0)" "$(printf '%s' "$url" | base64 -w0)"

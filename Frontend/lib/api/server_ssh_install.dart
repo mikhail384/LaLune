@@ -91,9 +91,16 @@ Future<ServerInstallResult> installServerOverSsh({
             : sudoPassword.isEmpty
             ? 'sudo -n bash -s'
             : "sudo -S -p '' bash -s";
-    final asset = (await rootBundle.loadString(
+    var asset = (await rootBundle.loadString(
       'updater/${protocol.name}-server.sh',
     )).replaceAll('\r\n', '\n');
+    if (protocol == SshServerProtocol.panel) {
+      final terminal = await rootBundle.loadString('updater/panel-terminal.sh');
+      asset = asset.replaceFirst(
+        '__TERMINAL_INSTALLER__',
+        base64Encode(utf8.encode(terminal.replaceAll('\r\n', '\n'))),
+      );
+    }
     final https =
         protocol == SshServerProtocol.panel
             ? (await rootBundle.loadString(

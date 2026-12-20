@@ -16,6 +16,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import '../widgets/glass_dialog.dart';
 import '../widgets/glass_select.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -126,6 +127,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    if (_isAndroid) _updateKillSwitch();
     maxBinding.addListener(_onMaxBindingChanged);
     maxBinding.load().catchError((Object _) {});
     Future.microtask(_load);
@@ -1485,10 +1487,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  bool? _killSwitch;
+  bool _killBusy = false;
+  Future<void> _updateKillSwitch([bool? enabled]) async {
+    if (_killBusy) return;
+    _killBusy = true;
+    try {
+      final value = await const MethodChannel('com.lalune/native')
+          .invokeMethod<bool>('killSwitch', enabled);
+      if (mounted) setState(() => _killSwitch = value);
+    } catch (_) {
+      if (mounted) setState(() => _killSwitch = null);
+    } finally {
+      _killBusy = false;
+    }
+  }
+
   Widget _buildAndroidAdvancedBlock() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_killSwitch != null)
+          _toggleRow('Kill Switch', _killSwitch!, _updateKillSwitch)
+        else
+          TextButton(onPressed: () => _updateKillSwitch(), child: const Text('Проверить Kill Switch')),
+        const Text(
+          'При сбое VPN блокирует трафик других приложений до переподключения '
+          'или отключения через уведомление. Автосон при этом выключен. '
+          'При остановке процесса защита прекращается.',
+          style: TextStyle(fontSize: 11.5, height: 1.4, color: Colors.white70),
+        ),
+        const SizedBox(height: 12),
+        if (_killSwitch != true) ...[
         _toggleRow('Auto-sleep tunnel', _s.androidAutoSleepTunnel, (value) {
           setState(() => _s = _s.copyWith(androidAutoSleepTunnel: value));
           _markDirty();
@@ -1500,6 +1530,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               color: Colors.white.withOpacity(0.55)),
         ),
         const SizedBox(height: 12),
+        ],
         Text(
           'Кнопка в шторке',
           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600,
