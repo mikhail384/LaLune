@@ -359,6 +359,10 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                "killSwitch" -> {
+                    (call.arguments as? Boolean)?.let { LaLuneVpnService.setKillSwitch(this, it) }
+                    result.success(LaLuneVpnService.killSwitch(this))
+                }
                 "getApiPort" -> result.success(apiPort)
                 "isBackendAlive" -> {
                     scope.launch {

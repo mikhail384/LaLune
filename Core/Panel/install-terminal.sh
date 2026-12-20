@@ -31,6 +31,12 @@ for key in /etc/ssh/ssh_host_*_key.pub; do
 done
 test -s "$temporary"
 install -m 644 "$temporary" "$known"
+port_file=/etc/lalune-panel/terminal.port
+port=$(cat "$port_file" 2>/dev/null || true)
+if ! [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ! systemctl is-active --quiet lalune-terminal.service ||
+   ! grep -qF -- " -p $port -m " /etc/systemd/system/lalune-terminal.service; then
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+fi
 cat > /etc/systemd/system/lalune-terminal.service <<UNIT
 [Unit]
 Description=LaLune loopback SSH terminal
@@ -39,7 +45,7 @@ After=network-online.target
 [Service]
 User=$account
 WorkingDirectory=/tmp
-ExecStart=$gateway -i 127.0.0.1 -p 7681 -b /terminal -m 4 -W -O /usr/bin/ssh -tt -p $ssh_port -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known root@127.0.0.1
+ExecStart=$gateway -i 127.0.0.1 -p $port -m 4 -W -O /usr/bin/ssh -tt -p $ssh_port -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known root@127.0.0.1
 NoNewPrivileges=true
 Restart=on-failure
 
@@ -50,9 +56,11 @@ systemctl daemon-reload
 systemctl enable lalune-terminal.service
 systemctl restart lalune-terminal.service
 systemctl is-active --quiet lalune-terminal.service
-curl -fsS --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:7681/terminal/ > "$temporary"
+curl --noproxy '*' -fsS --retry 5 --retry-connrefused --max-time 5 "http://127.0.0.1:$port/"  > "$temporary"
 grep -qiE '<title>ttyd([^<]*)</title>' "$temporary"
-echo 'Терминал готов на внутреннем адресе 127.0.0.1:7681/terminal/.'
+systemctl is-active --quiet lalune-terminal.service
+echo "$port" > "$port_file"
+echo "Терминал готов на внутреннем адресе 127.0.0.1:$port."
 
 if [ "${2:-}" = "--existing-nginx" ]; then
   settings=/etc/lalune-panel/server.env
@@ -60,15 +68,17 @@ if [ "${2:-}" = "--existing-nginx" ]; then
   origin=$(sed -n 's/^PANEL_PUBLIC_URL=//p' "$settings")
   [[ "$origin" =~ ^https://[A-Za-z0-9.-]+$ ]]
   grep -Eq '^[[:space:]]*auth_basic "LaLune Panel";|location = /lalune-session-check' "$route"
-  if ! grep -qF 'location ^~ /terminal/' "$route"; then
+  if ! grep -qF "proxy_pass http://127.0.0.1:$port/;" "$route"; then
     test "$(grep -cF '    location ^~ /config/ {' "$route")" -eq 1
     backup=$(mktemp -d /etc/lalune-panel/terminal-backup.XXXXXX)
     cp -a "$route" "$backup/route.conf"
-    python3 - "$route" <<'PY'
+    python3 - "$route" "$port" <<'PY'
 from pathlib import Path
 import sys
 file = Path(sys.argv[1])
-config = file.read_text()
+import re
+config = re.sub(r"(?ms)^    location \^~ /terminal/ \{.*?^    \}\n", "", file.read_text())
+assert "location ^~ /terminal/" not in config
 proxy = '''    location ^~ /terminal/ {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -76,9 +86,10 @@ proxy = '''    location ^~ /terminal/ {
         proxy_set_header Connection "upgrade";
         proxy_set_header Authorization "";
         proxy_read_timeout 3600s;
-        proxy_pass http://127.0.0.1:7681;
+        proxy_pass http://127.0.0.1:7681/;
     }
 '''
+proxy = proxy.replace(":7681/", ":" + sys.argv[2] + "/")
 if "location = /lalune-session-check" in config:
     marker = "    location ^~ /terminal/ {"
     proxy = proxy.replace(marker, marker + '\n        auth_request /lalune-session-check;\n        proxy_set_header Cookie "";', 1)
