@@ -24,7 +24,6 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
   final _viewport = GlobalKey();
   Timer? _timer;
   StreamSubscription<UserAccelerometerEvent>? _motion;
-  bool _scrolling = false;
   bool _enabled = false;
   bool _mobile = false;
 
@@ -60,7 +59,6 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
     }
     if (_timer != null) return;
     _timer = Timer.periodic(Duration(milliseconds: _Field.frameMs), (_) {
-      if (compactEffects && _scrolling) return;
       final box = _viewport.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
       Rect? bounds(GlobalKey key) {
@@ -83,13 +81,15 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
     var count = 0;
     var axis = -1;
     var sign = 0.0;
-    final clock = Stopwatch()..start();
     var cooldown = Duration.zero;
-    _motion = userAccelerometerEventStream(
-      samplingPeriod: const Duration(milliseconds: 20),
-    ).listen(
+    const period = Duration(milliseconds: 20);
+    final events =
+        Theme.of(context).platform == TargetPlatform.android
+            ? _linearMotion(period)
+            : userAccelerometerEventStream(samplingPeriod: period);
+    _motion = events.listen(
       (e) {
-        final now = clock.elapsed;
+        final now = Duration(microseconds: e.timestamp.microsecondsSinceEpoch);
         if (now < cooldown) return;
         final xyz = [e.x, e.y, e.z];
         if ((now - last).inMilliseconds > 280) count = 0;
@@ -100,7 +100,7 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
           }
         }
         final a = xyz[axis];
-        if (a.abs() < 16 ||
+        if (a.abs() < 12 ||
             (count > 0 &&
                 (a.sign == sign || (now - last).inMilliseconds < 55))) {
           return;
@@ -118,6 +118,30 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
       },
       cancelOnError: true,
     );
+  }
+
+  // Some devices (e.g. Galaxy J5) expose only TYPE_ACCELEROMETER.
+  // Estimate gravity independently for each stream, including after resume.
+  Stream<UserAccelerometerEvent> _linearMotion(Duration period) {
+    DateTime? last;
+    double gx = 0, gy = 0, gz = 0;
+    return accelerometerEventStream(samplingPeriod: period).map((e) {
+      final dt =
+          last == null ? 0 : e.timestamp.difference(last!).inMicroseconds;
+      last = e.timestamp;
+      if (dt <= 0 || dt > 350000) {
+        gx = e.x;
+        gy = e.y;
+        gz = e.z;
+      } else {
+        // Time constant 250 ms, independent of actual sensor frequency.
+        final weight = dt / (250000 + dt);
+        gx += weight * (e.x - gx);
+        gy += weight * (e.y - gy);
+        gz += weight * (e.z - gz);
+      }
+      return UserAccelerometerEvent(e.x - gx, e.y - gy, e.z - gz, e.timestamp);
+    });
   }
 
   void _stop() {
@@ -150,19 +174,7 @@ class _SnowDriftsState extends State<SnowDrifts> with WidgetsBindingObserver {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        NotificationListener<ScrollNotification>(
-          onNotification: (event) {
-            if (event.depth == 0 && event.metrics.axis == Axis.vertical) {
-              if (event is ScrollStartNotification) _scrolling = true;
-              if (event is ScrollEndNotification) _scrolling = false;
-            }
-            return false;
-          },
-          child: _SnowScope(
-            field: _enabled ? _field : null,
-            child: widget.child,
-          ),
-        ),
+        _SnowScope(field: _enabled ? _field : null, child: widget.child),
         if (_enabled)
           Positioned.fill(
             child: IgnorePointer(
