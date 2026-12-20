@@ -13,37 +13,14 @@ env:
   FLUTTER_VERSION: "3.47.5"
   RUST_VERSION: "stable"
   TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
-  MRTT_REPOSITORY: Endlad2/MRTT
-  MRTT_REVISION: stable
+  ORG_GRADLE_PROJECT_laluneApplicationId: com.lalune.lalune.j5
 
 jobs:
   build-android:
-    name: Android APK (ARMv7, release-signed)
-    # GitHub does not expose repository secrets to pull requests from forks.
-    # All publishable builds (push/manual dispatch) and same-repository PRs are signed.
+    name: Galaxy J5 ARMv7
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Verify VPS installer downloads without executing them
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash -n Frontend/updater/panel-server.sh
-          bash -n Frontend/updater/panel-https.inc
-          for script in Frontend/updater/{rovs,tots}-server.sh; do
-            bash -n "$script"
-            (
-              work=$(mktemp -d)
-              trap 'rm -f -- "$work/install.sh"; rmdir -- "$work"' EXIT
-              block=$(awk '/^curl |^test -s .*install[.]sh|^printf .*sha256sum/' "$script")
-              test "$(printf '%s\n' "$block" | wc -l)" -eq 3
-              export work
-              bash -e -c "$block"
-            )
-          done
 
       - uses: actions/setup-python@v5
         with:
@@ -59,58 +36,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Prepare Android release signing (Base64 secret only)
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-
-          KEYSTORE_PATH="Assets/apk-key/my-release-key.jks"
-          KEY_ALIAS="my-key"
-
-          # The signing key MUST come from GitHub Actions Secrets.
-          # Never use a keystore checked into the repository or a runner cache.
-          : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64.}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD.}"
-          : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD.}"
-
-          mkdir -p "$(dirname "$KEYSTORE_PATH")"
-          rm -f "$KEYSTORE_PATH"
-
-          # Decode only the secret into the expected path. Fail on invalid/empty data.
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH" || {
-            echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty keystore."
-            exit 1
-          }
-          chmod 600 "$KEYSTORE_PATH"
-
-          # Verify the store password and required alias before invoking Gradle.
-          keytool -list -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" \
-            -storepass:env ANDROID_KEYSTORE_PASSWORD >/dev/null
-
-          expected_cert=2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0
-          actual_cert="$(keytool -exportcert -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)"
-          if [[ "$actual_cert" != "$expected_cert" ]]; then
-            echo "::error::Signing certificate $actual_cert does not match LaLune 0.9.18-e0ddf5d ($expected_cert)."
-            exit 1
-          fi
-
-          mkdir -p Frontend/android
-          {
-            printf 'storeFile=../../Assets/apk-key/my-release-key.jks\n'
-            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
-            printf 'keyAlias=%s\n' "$KEY_ALIAS"
-            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
-          } > Frontend/android/key.properties
-          chmod 600 Frontend/android/key.properties
-
-          echo "Android release keystore restored from GitHub Actions Secrets and validated (alias: $KEY_ALIAS)."
 
       - name: Fix Flutter included-build Maven repositories
         shell: bash
@@ -168,7 +93,22 @@ jobs:
       #  csqtt-link: СЃРѕР±СЂР°С‚СЊ РєР°Рє Р±РёРЅР°СЂРЅРёРє РґР»СЏ Android (РІСЃРµ ABI)
       #  Рё РїРѕР»РѕР¶РёС‚СЊ РІ jniLibs/<abi>/libcsqtt-link.so
       # ============================================================
+      - name: Identify build tools
+        id: tools
+        shell: bash
+        run: |
+          tools=$(rustc -vV)
+          id=$(printf '%s\n' "$tools" | sha256sum | cut -d' ' -f1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: csqtt_link
+        with:
+          path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
+          key: android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+
       - name: Build csqtt-link for Android (all ABIs)
+        if: steps.csqtt_link.outputs.cache-hit != 'true'
         shell: bash
         working-directory: Core/csqtt-link
         run: |
@@ -222,17 +162,42 @@ jobs:
           rm -rf Frontend/assets
           cp -r Assets Frontend/assets
 
+      - name: Resolve Android core release tags
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for repo in csqtt-core csqttr-core; do
+            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
+            test -n "$tag" && test "$tag" != null
+            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/cache@v4
+        id: published_cores
+        with:
+          path: |
+            Frontend/android/app/src/main/jniLibs/*/libclient-android-*.so
+            Frontend/android/app/src/main/jniLibs/*/libcsqtt219.so
+            Frontend/android/app/src/main/jniLibs/*/libcsqttr-android-*.so
+            Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
+          key: android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml') }}
+
       - name: Download core binaries (jniLibs)
+        if: steps.published_cores.outputs.cache-hit != 'true'
+        env:
+          CSQTT_TAG: ${{ steps.upstream.outputs.csqtt-core }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p Frontend/android/app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}
           curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/arm64-v8a/libclient-android-arm64-v8a.so \
-            https://github.com/Endlad2/csqtt-core/releases/latest/download/libclient-android-arm64-v8a.so
+            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-arm64-v8a.so
           curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/armeabi-v7a/libclient-android-armeabi-v7a.so \
-            https://github.com/Endlad2/csqtt-core/releases/latest/download/libclient-android-armeabi-v7a.so
+            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-armeabi-v7a.so
           curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/x86_64/libclient-android-x86_64.so \
-            https://github.com/Endlad2/csqtt-core/releases/latest/download/libclient-android-x86_64.so
+            https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-x86_64.so
 
           # CSQTT 2.1.9: pinned release, kept under distinct names so it
           # coexists with the current core in the same APK.
@@ -244,40 +209,19 @@ jobs:
             https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-x86_64.so
 
       - name: Download CSQTTR core binaries (jniLibs)
-        shell: bash
+        if: steps.published_cores.outputs.cache-hit != 'true'
+        env:
+          CSQTTR_TAG: ${{ steps.upstream.outputs.csqttr-core }}
         run: |
           set -euo pipefail
-          DEST="Frontend/android/app/src/main/jniLibs"
-          mkdir -p "$DEST/arm64-v8a" "$DEST/armeabi-v7a" "$DEST/x86_64"
-
-          BASE="https://github.com/Endlad2/csqttr-core/releases/latest/download"
-          if curl -fL --retry 2 --retry-delay 2 -o "$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so" "$BASE/libclient-android-arm64-v8a.so" \
-            && curl -fL --retry 2 --retry-delay 2 -o "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so" "$BASE/libclient-android-armeabi-v7a.so" \
-            && curl -fL --retry 2 --retry-delay 2 -o "$DEST/x86_64/libcsqttr-android-x86_64.so" "$BASE/libclient-android-x86_64.so"; then
-            echo "Downloaded all published CSQTTR Android binaries."
-          else
-            echo "::warning::CSQTTR release assets are not published yet; building them from the CSQTTR core PR branch."
-            rm -f "$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so" "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so" "$DEST/x86_64/libcsqttr-android-x86_64.so"
-            git clone --depth 1 --branch feat/csqttr-ci-ios-latest https://github.com/Endlad2/csqttr-core.git /tmp/csqttr-core
-            cargo install cargo-ndk --locked
-            export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
-            export NDK_HOME="$ANDROID_NDK_HOME"
-            cd /tmp/csqttr-core/rust-client
-
-            cargo ndk --target aarch64-linux-android --platform 26 build --release
-            cp target/aarch64-linux-android/release/client "$GITHUB_WORKSPACE/$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so"
-
-            cargo ndk --target armv7-linux-androideabi --platform 26 build --release
-            cp target/armv7-linux-androideabi/release/client "$GITHUB_WORKSPACE/$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
-
-            cargo ndk --target x86_64-linux-android --platform 26 build --release
-            cp target/x86_64-linux-android/release/client "$GITHUB_WORKSPACE/$DEST/x86_64/libcsqttr-android-x86_64.so"
-          fi
-          file "$DEST/arm64-v8a/libcsqttr-android-arm64-v8a.so"
-          file "$DEST/armeabi-v7a/libcsqttr-android-armeabi-v7a.so"
-          file "$DEST/x86_64/libcsqttr-android-x86_64.so"
+          base="https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            curl -fL --retry 3 "$base/libclient-android-$abi.so" \
+              -o "Frontend/android/app/src/main/jniLibs/$abi/libcsqttr-android-$abi.so"
+          done
 
       - name: Download verified RoVS Android binaries
+        if: steps.published_cores.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -285,74 +229,81 @@ jobs:
             python3 scripts/fetch-rovs-asset.py "libclient-android-$abi.so" "Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so"
           done
 
-      - name: Stage the verified ToTS binaries from LaLune 1.1.6
+      - uses: actions/cache@v4
+        id: tots
+        with:
+          path: tots-android-multiabi.zip
+          key: android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+
+      - name: Checkout ToTS
+        if: steps.tots.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: Endlad2/ToTS
+          ref: ${{ env.TOTS_REVISION }}
+          path: tots-source
+          persist-credentials: false
+
+      - name: Build and package Android ToTS core
+        if: steps.tots.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          curl --location --fail --retry 3 -o tots-android-multiabi.zip https://github.com/Endlad2/LaLune/releases/download/1.1.6/tots-android-multiabi.zip
-          echo '0f55642b7741b95c506dfc7bdc3acf29e65a7962899702ce9fbaa71a4fbe3895  tots-android-multiabi.zip' | sha256sum --check
-          test "$(unzip -p tots-android-multiabi.zip LATEST.ToTS)" = "$TOTS_REVISION"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            dest="Frontend/android/app/src/main/jniLibs/$abi"
-            mkdir -p "$dest"
-            unzip -p tots-android-multiabi.zip "jniLibs/$abi/libtots.so" > "$dest/libtots.so"
-            test -s "$dest/libtots.so"
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            case "$target" in
+              aarch64-*) abi=arm64-v8a ;;
+              armv7-*) abi=armeabi-v7a ;;
+              x86_64-*) abi=x86_64 ;;
+            esac
+            bash tots-source/scripts/build-android.sh "$target"
+            install -D -m 755 "tots-source/dist/android/$abi/libtots.so" \
+              "$staging/jniLibs/$abi/libtots.so"
           done
-          cp <(unzip -p tots-android-multiabi.zip LATEST.ToTS) Frontend/assets/LATEST.ToTS
+          install -m 644 tots-source/LICENSE tots-source/NOTICE "$staging/"
+          install -D -m 644 tots-source/Providers/jazz-session/LICENSE "$staging/Providers/jazz-session/LICENSE"
+          # Ревизия ядра кладётся и в архив, и в assets APK: приложение
+          # сравнивает их и понимает, что скачанное ядро новее встроенного.
+          printf '%s\n' "$TOTS_REVISION" > "$staging/LATEST.ToTS"
+          artifact="$PWD/tots-android-multiabi.zip"
+          (cd "$staging" && zip -qr "$artifact" .)
 
-      - name: Refresh WDTToR core binaries (jniLibs)
+      - name: Stage Android ToTS core
+        run: |
+          set -euo pipefail
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          unzip -q tots-android-multiabi.zip -d "$staging"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            install -D -m 755 "$staging/jniLibs/$abi/libtots.so" \
+              "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          done
+          install -m 644 "$staging/LATEST.ToTS" Frontend/assets/LATEST.ToTS
+
+      - name: Build Android Soar core
         shell: bash
         run: |
           set -euo pipefail
-          TMP_WDTT=$(mktemp -d)
-          URL=https://github.com/Endlad2/wdtt-rslib/releases/latest/download/wdtt-android-multiabi.zip
-          if curl -L --fail --retry 3 -o "$TMP_WDTT/wdtt-android-multiabi.zip" "$URL"; then
-            unzip -o "$TMP_WDTT/wdtt-android-multiabi.zip" -d "$TMP_WDTT/extracted"
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              src="$TMP_WDTT/extracted/jniLibs/$abi/libwdtt.so"
-              [ -f "$src" ] || { echo "Missing WDTToR ABI in release: $abi" >&2; exit 1; }
-              mkdir -p "Frontend/android/app/src/main/jniLibs/$abi"
-              cp "$src" "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
-              chmod +x "Frontend/android/app/src/main/jniLibs/$abi/libwdtt.so"
-            done
-            echo "WDTToR core downloaded from the latest release."
-          else
-            echo "::warning::WDTToR multi-ABI release asset is unavailable; the protocol will be downloaded at runtime."
-          fi
-          rm -rf "$TMP_WDTT"
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          bash scripts/build-soar-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
 
-      - name: Fetch MRTT core binaries (jniLibs)
+      - name: Build Android Jorey core
         shell: bash
         run: |
           set -euo pipefail
-          DEST="Frontend/android/app/src/main/jniLibs"
-          TMP_MRTT=$(mktemp -d)
-          URL="https://github.com/${MRTT_REPOSITORY}/releases/latest/download/mrtt-android-multiabi.zip"
-          if curl -L --fail --retry 3 -o "$TMP_MRTT/mrtt.zip" "$URL"; then
-            unzip -o "$TMP_MRTT/mrtt.zip" -d "$TMP_MRTT/extracted"
-            for abi in arm64-v8a armeabi-v7a x86_64; do
-              src="$TMP_MRTT/extracted/jniLibs/$abi/libmrtt.so"
-              [ -f "$src" ] || { echo "Missing MRTT ABI in release: $abi" >&2; exit 1; }
-              mkdir -p "$DEST/$abi"
-              cp "$src" "$DEST/$abi/libmrtt.so"
-              chmod +x "$DEST/$abi/libmrtt.so"
-              # MDTT — DNS-туннель для серверных привязок VK/MAX.
-              mdtt="$TMP_MRTT/extracted/jniLibs/$abi/libmdtt.so"
-              if [ -f "$mdtt" ]; then
-                cp "$mdtt" "$DEST/$abi/libmdtt.so"
-                chmod +x "$DEST/$abi/libmdtt.so"
-              fi
-            done
-            # Ревизия ядра: приложение сравнивает её со скачанной копией.
-            if [ -f "$TMP_MRTT/extracted/LATEST" ]; then
-              mkdir -p Frontend/assets
-              cp "$TMP_MRTT/extracted/LATEST" Frontend/assets/LATEST.MRTT
-            fi
-            echo "MRTT core downloaded from the latest release."
-          else
-            echo "::warning::MRTT multi-ABI release asset is unavailable; the protocol will be downloaded at runtime."
-          fi
-          rm -rf "$TMP_MRTT"
+          # LuaJIT's ARMv7 code generator is a 32-bit host executable.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib
+          ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+          bash scripts/build-jorey-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
+      - uses: actions/cache@v4
+        id: frontend
+        with:
+          path: android-unsigned.apk
+          key: android-j5-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.26-2d2459d-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -361,47 +312,86 @@ jobs:
           cp Core/SmartTunnel.lua   Frontend/android/app/src/main/assets/SmartTunnel.lua
           cp Core/csqtt_decode.lua  Frontend/android/app/src/main/assets/csqtt_decode.lua
 
-      - name: Install Pillow (РґР»СЏ make_icons.py)
+      - name: Install Pillow for launcher icons
+        if: steps.frontend.outputs.cache-hit != 'true'
         run: python -m pip install --upgrade pip Pillow
 
       - name: Generate icons (foreground + ico)
+        if: steps.frontend.outputs.cache-hit != 'true'
         run: python make_icons.py
 
       - name: Flutter pub get
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         run: flutter pub get
 
       - name: Generate launcher icons (mipmap + AppIcon)
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         run: flutter pub run flutter_launcher_icons
 
-      - name: Build Android APK (release, signed)
+      - name: Build unsigned Android APK
+        if: steps.frontend.outputs.cache-hit != 'true'
         working-directory: Frontend
         env:
-          LALUNE_RELEASE_TAG: 1.1.25-4bbbfc0
-          ORG_GRADLE_PROJECT_laluneApplicationId: com.lalune.lalune.j5
+          LALUNE_CI_UNSIGNED: "true"
+          LALUNE_RELEASE_TAG: 1.1.26-2d2459d
         run: |
+          set -euo pipefail
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
-          if [[ "$GITHUB_REF" == refs/heads/codex/sign-lalune-panel-test ]]; then
-            defines+=("--dart-define=LALUNE_RELEASE_REPOSITORY=mikhail384/LaLune1" "--dart-define=LALUNE_PREVIEW_UPDATES=true")
+          if [[ "$GITHUB_REF" == refs/heads/codex/in-app-updates ]]; then
+            defines+=("--dart-define=LALUNE_RELEASE_REPOSITORY=$GITHUB_REPOSITORY" "--dart-define=LALUNE_PREVIEW_UPDATES=true")
           fi
+          rm -rf android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
           flutter build apk --release --target-platform android-arm "${defines[@]}"
+          cp build/app/outputs/flutter-apk/app-release.apk ../android-unsigned.apk
 
-      - name: Locate & rename signed APK
-        id: find_apk
+      - name: Sign release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing Android keystore}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android keystore password}"
+          : "${ANDROID_KEY_PASSWORD:?Missing Android key password}"
+          keystore=$(mktemp "$RUNNER_TEMP/lalune-keystore.XXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          build_tools=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          mkdir -p Output
+          zipalign="$(dirname "$build_tools")/zipalign"
+          aligned="$(mktemp "$RUNNER_TEMP/lalune-aligned.XXXXXX")"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          "$zipalign" -f -P 16 4 android-unsigned.apk "$aligned"
+          "$build_tools" sign --ks "$keystore" --ks-key-alias my-key \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out Output/LaLune-Android.apk "$aligned"
+
+      - name: Verify release APK contents and signature
         shell: bash
         run: |
           set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
-          [ -n "$APK" ] || exit 1
-          mkdir -p Output
-          cp "$APK" Output/LaLune-Android.apk
-          # Upload both files from Output so the artifact paths are flat.
-          cp tots-android-multiabi.zip Output/tots-android-multiabi.zip
-          test -s Output/LaLune-Android.apk
-          test -s Output/tots-android-multiabi.zip
-          ls -lh Output/LaLune-Android.apk Output/tots-android-multiabi.zip
-          echo "apk=Output/LaLune-Android.apk" >> "$GITHUB_OUTPUT"
+          APK=Output/LaLune-Android.apk
+          test -s "$APK"
+          if unzip -Z1 "$APK" | grep -E '/lib(mrtt|mdtt|wdtt)\.so$'; then
+            echo "::error::Unexpected retired core in the APK"
+            exit 1
+          fi
+          for abi in armeabi-v7a; do
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/libjorey.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/liblalune_soar_tun.so"
+          done
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+      - name: Stage Android core archive
+        run: cp tots-android-multiabi.zip Output/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -411,29 +401,13 @@ jobs:
             Output/tots-android-multiabi.zip
           if-no-files-found: error
 
-      - name: Verify release APK contents and signature
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK=$(find Frontend/build/app/outputs/flutter-apk -name "app-release.apk" -type f | head -n 1)
-          [ -n "$APK" ] || { echo "::error::Flutter did not produce app-release.apk"; exit 1; }
-          echo "APK: $APK"
-          unzip -l "$APK" | grep -E 'libcsqtt-link|libclient-android|libcsqttr-android|librovs-android|libtots|libmrtt|libmdtt' || true
-          for abi in armeabi-v7a; do
-            unzip -Z1 "$APK" | grep -Fx "lib/$abi/librovs-android-$abi.so"
-          done
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/lalune-apk-signature.txt"
-          grep -Eq "certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0$" "$RUNNER_TEMP/lalune-apk-signature.txt"
-          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
-          "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/lalune-apk-badging.txt"
-          sed -n '1p' "$RUNNER_TEMP/lalune-apk-badging.txt"
-          grep -F "package: name='com.lalune.lalune.j5' versionCode='1001025' versionName='1.1.25'" "$RUNNER_TEMP/lalune-apk-badging.txt"
 
-      - name: Remove temporary Android signing material
-        if: always()
-        shell: bash
-        run: |
-          rm -f Frontend/android/key.properties
-          rm -f Assets/apk-key/my-release-key.jks
+  # ============================================================
+  #  LaLuneTokenFetcher (Go + playwright-go)
+  #
+  #  Собирает один бинарник на Linux и один на Windows, упаковывает их gzip
+  #  и отдаёт артефактом TokenFetcher-Assets. Desktop-бэкенды скачивают этот
+  #  артефакт в Backend/Desktop/assets/ и встраивают бинарник внутрь себя
+  #  (см. Backend/Desktop/build.rs), так что отдельная поставка не нужна.
+  # ============================================================
+

@@ -93,6 +93,7 @@ class Backend(private val context: Context) {
         const val PROTO_CSQTT_219 = "CSQTT 2.1.9"
         const val PROTO_CSQTT_251 = "CSQTT 2.5.1"
         const val PROTO_TOTS = "ToTS"
+        const val PROTO_SOAR = "Soar"
         const val PROTO_MRTT = "MRTT"
 
         /** Ключ шифрования ссылок MRTT (AES-256-GCM, как в клиенте MRTT). */
@@ -143,6 +144,11 @@ class Backend(private val context: Context) {
 
     @Volatile private var vkLoginInProgress = false
     @Volatile private var vkLoginMessage = ""
+
+    // Dion login state
+    @Volatile private var dionLoginInProgress = false
+    @Volatile private var dionLoginMessage = ""
+    private var currentDionFetcher: DionWebViewFetcher? = null
 
     /** Порт SOCKS5 (0 = не запущен). */
     @Volatile var socks5Port: Int = 0
@@ -638,6 +644,20 @@ class Backend(private val context: Context) {
                     tokenFile.delete(); 200 to jsonOk("ok" to true)
                 }
 
+                // Dion auth endpoints
+                path == "/dion/auth/state" && method == "GET" -> 200 to readDionState().toString()
+                path == "/dion/auth/login" && method == "POST" -> dionLogin(body)
+                path == "/dion/auth/cancel" && method == "POST" -> {
+                    mainHandler.post { currentDionFetcher?.cancel() }
+                    200 to jsonOk("ok" to true)
+                }
+                path == "/dion/auth/logout" && method == "POST" -> {
+                    // Clear Dion session
+                    val dionSessionFile = File(appDir, "dion-session.json")
+                    dionSessionFile.delete()
+                    200 to jsonOk("ok" to true)
+                }
+
                 path == "/vk/calls/start" && method == "POST" -> vkCallsStart(body)
                 path == "/vk/calls/stop" && method == "POST" -> {
                     val b = JSONObject(body); val arr = b.optJSONArray("callIds") ?: JSONArray()
@@ -778,27 +798,33 @@ class Backend(private val context: Context) {
             put("coreAsset", coreManager?.getCoreName(PROTO_TOTS) ?: "")
         })
         put(JSONObject().apply {
-            put("id", CoreManager.PROTO_WDTT)
-            put("displayName", "WDTToR (WDTT)")
-            put("repo", "Endlad2/wdtt-rslib")
-            put("realtime", true)
-            put("description", "WireGuard поверх TURN/DTLS, совместим с сервером WDTT")
-            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_WDTT) ?: "")
+            put("id", PROTO_SOAR)
+            put("displayName", "Soar")
+            put("repo", "getlantern/soar-rs")
+            put("realtime", false)
+            put("description", "DNS-туннель для TCP")
+            put("coreAsset", "embedded")
         })
         put(JSONObject().apply {
-            put("id", PROTO_MRTT)
-            put("displayName", "MRTT")
-            put("repo", "Endlad2/MRTT")
-            put("realtime", true)
-            put("description", "Tunnel over VK/MAX call TURN servers")
-            put("coreAsset", coreManager?.getCoreName(PROTO_MRTT) ?: "")
+            put("id", CoreManager.PROTO_JOREY)
+            put("displayName", "Jorey")
+            put("repo", "Endlad2/Jorey")
+            put("realtime", false)
+            put("description", "TCP-туннель через TLS")
+            put("coreAsset", coreManager?.getCoreName(CoreManager.PROTO_JOREY) ?: "")
         })
     }
+
+    private fun retiredProtocol(protocol: String): Boolean =
+        protocol.trim().lowercase(Locale.ROOT) in setOf(
+            "wdtt", "wdtto", "wdttor", "wdttor (wdtt)", "mrtt", "mrtt (turn vk/max)"
+        )
 
     private fun routeCore(method: String, rest: String): Pair<Int, String> {
         val slash = rest.indexOf('/')
         val protoRaw = if (slash > 0) rest.substring(0, slash) else rest
         val proto = URLDecoder.decode(protoRaw, "UTF-8")
+        if (retiredProtocol(proto)) return 400 to jsonErr("Этот протокол больше не поддерживается")
         val tail = if (slash > 0) rest.substring(slash + 1) else ""
 
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
@@ -910,6 +936,7 @@ class Backend(private val context: Context) {
                     "totsVkEnabled", "totsJazzEnabled", "totsYaDocsEnabled",
                     "totsMailDocsEnabled", "totsCupsEnabled", "totsWbChatEnabled",
                     "totsMaxEnabled", "totsVkWorkspaceEnabled", "totsVkWorkspacePercent",
+                    "totsDionEnabled", "totsDionPercent", "totsDionUseSrtp", "totsDionCustomTurn",
                     "totsVkPercent", "totsJazzPercent", "totsYaDocsPercent",
                     "totsMailDocsPercent", "totsCupsPercent", "totsWbChatPercent",
                     "totsMaxPercent",
@@ -1382,7 +1409,7 @@ class Backend(private val context: Context) {
             .replaceFirst("tots\\://", "tots://", ignoreCase = true)
             .replaceFirst("mrtt\\://", "mrtt://", ignoreCase = true)
             .replaceFirst("mrttsub\\://", "mrttsub://", ignoreCase = true)
-        val schemes = listOf("rovs://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
+        val schemes = listOf("rovs://", "jorey://", "soar://", "csqtt://", "csqttr://", "tots://", "wdtt://", "mrtt://", "mrttsub://")
         val match = schemes.mapNotNull { scheme ->
             val index = trimmed.indexOf(scheme, ignoreCase = true)
             if (index >= 0) index to scheme else null
@@ -1408,6 +1435,8 @@ class Backend(private val context: Context) {
         val isOpaqueCsqtt = normalizedScheme == "csqtt://" &&
             !uri.substringAfter("://").startsWith("connect?", ignoreCase = true)
         val effectiveProtocol = explicitProtocol ?: when {
+            normalizedScheme == "jorey://" -> "Jorey"
+            normalizedScheme == "soar://" -> PROTO_SOAR
             normalizedScheme == "rovs://" -> CoreManager.PROTO_ROVS
             normalizedScheme == "csqttr://" -> CoreManager.PROTO_CSQTTR
             normalizedScheme == "tots://" -> PROTO_TOTS
@@ -1427,14 +1456,36 @@ class Backend(private val context: Context) {
     private fun parseLink(link: String, protocol: String = PROTO_CSQTT): JSONObject {
         val (normalizedLink, effectiveProtocol) = normalizeConfigLink(link, protocol)
         val lower = normalizedLink.trim().lowercase(Locale.ROOT)
+        require(!retiredProtocol(effectiveProtocol) &&
+            !lower.startsWith("wdtt://") && !lower.startsWith("mrtt://") &&
+            !lower.startsWith("mrttsub://")) { "Этот протокол больше не поддерживается" }
+        if (lower.startsWith("soar://")) {
+            val encoded = normalizedLink.substringAfter("://")
+            require(encoded.length in 1..16_384 && Regex("[A-Za-z0-9_-]+={0,2}").matches(encoded)) {
+                "Invalid Soar profile link"
+            }
+            val config = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), Charsets.UTF_8))
+            val zone = config.getString("zone")
+            val resolvers = config.getJSONArray("resolvers")
+            require(zone.length in 1..253 && zone.matches(Regex("[A-Za-z0-9.-]+")) &&
+                config.getString("pubkey").length in 43..44 && resolvers.length() in 1..16 &&
+                (0 until resolvers.length()).all { resolvers.opt(it) is String }) { "Invalid Soar configuration" }
+            return JSONObject().put("protocol", PROTO_SOAR).put("peer", zone)
+                .put("name", zone).put("rawLink", normalizedLink).put("soarConfig", config)
+        }
+        if (lower.startsWith("jorey://")) {
+            val encoded = normalizedLink.substringAfter("://")
+            require(encoded.length in 1..32768) { "Invalid Jorey config size" }
+            val config = JSONObject(String(Base64.decode(encoded, Base64.URL_SAFE), Charsets.UTF_8))
+            val peer = config.getString("wss")
+            require(config.getInt("version") == 1 && peer.isNotEmpty() &&
+                listOf("https", "seed", "tlsName", "caPem").all { config.getString(it).isNotEmpty() } &&
+                Regex("[a-fA-F0-9]{64}").matches(config.getString("psk"))) { "Invalid Jorey config" }
+            return JSONObject().put("protocol", "Jorey").put("peer", peer)
+                .put("name", peer).put("rawLink", normalizedLink)
+        }
         if (lower.startsWith("tots://")) {
             return parseTots(normalizedLink)
-        }
-        if (lower.startsWith("wdtt://")) {
-            return parseWdtt(normalizedLink)
-        }
-        if (lower.startsWith("mrtt://") || lower.startsWith("mrttsub://")) {
-            return parseMrtt(normalizedLink)
         }
         return parseCsqtt(normalizedLink, effectiveProtocol).apply {
             when {
@@ -1982,13 +2033,48 @@ class Backend(private val context: Context) {
         val selectedId = sel.optLong("id", 0)
         if (selectedId == 0L) return 400 to jsonErr("no config selected")
         val protocol = sel.optString("protocol", PROTO_CSQTT)
+        if (retiredProtocol(protocol)) {
+            return 400 to jsonErr("Этот протокол больше не поддерживается")
+        }
         val settings = CoreManager.effectiveSettings(persistedSettings, protocol)
         addLog("[VPN] connect requested: configId=$selectedId protocol=$protocol")
+        if (protocol.equals(PROTO_SOAR, ignoreCase = true)) {
+            if (settings.optString("ipRoutingMode") == "whitelist") {
+                return 400 to jsonErr("Soar не поддерживает белый список IP: DNS работает через виртуальные адреса")
+            }
+            val config = runCatching { parseLink(sel.optString("rawLink"), PROTO_SOAR).optJSONObject("soarConfig") }
+                .getOrNull() ?: return 400 to jsonErr("Invalid Soar configuration")
+            val runtime = JSONObject().put("soarConfig", config).put("mtu", 1300)
+            try { totsRuntimeFile.writeText(runtime.toString()) }
+            catch (_: Exception) { return 500 to jsonErr("Cannot prepare Soar runtime") }
+            return beginVpnService(
+                selectedId, temporary = temporaryProfile != null,
+                fromTile = tileProfile != null, protocolOverride = PROTO_SOAR,
+            )
+        }
         val cm = coreManager ?: return 500 to jsonErr("coreManager not ready")
 
         if (cm.getCorePath(protocol) == null) {
+            if (protocol.equals(CoreManager.PROTO_JOREY, ignoreCase = true)) {
+                return 500 to jsonErr("Ядро Jorey входит в APK LaLune. Установите сборку с поддержкой Jorey.")
+            }
             addLog("[VPN] $protocol core not installed, downloading...")
             if (!cm.downloadCore(protocol)) return 500 to jsonErr("core download failed")
+        }
+
+        if (protocol.equals(CoreManager.PROTO_JOREY, ignoreCase = true)) {
+            val raw = sel.optString("rawLink").trim()
+            if (raw.isEmpty()) return 400 to jsonErr("no Jorey profile link")
+            val runtime = JSONObject()
+                .put("joreyLink", raw)
+                .put("virtualIp", "10.0.0.33")
+                .put("mtu", 1400)
+            try { totsRuntimeFile.writeText(runtime.toString()) }
+            catch (_: Exception) { return 500 to jsonErr("cannot prepare Jorey runtime") }
+            return beginVpnService(
+                selectedId, temporary = temporaryProfile != null, fromTile = tileProfile != null,
+                protocolOverride = CoreManager.PROTO_JOREY,
+            )
         }
 
         if (protocol.equals(PROTO_TOTS, ignoreCase = true)) {
@@ -2272,6 +2358,7 @@ class Backend(private val context: Context) {
             ProviderSetting("wb-chat", "totsWbChatEnabled", "totsWbChatPercent", 100),
             ProviderSetting("max", "totsMaxEnabled", "totsMaxPercent", 100),
             ProviderSetting("cups", "totsCupsEnabled", "totsCupsPercent", 0),
+            ProviderSetting("dion", "totsDionEnabled", "totsDionPercent", 0),
         )
         val rawProviderData = JSONObject((cfg.optJSONObject("provider_data") ?: JSONObject()).toString())
         val isKeyedProviderData = providers.any { rawProviderData.has(it.name) }
@@ -2300,6 +2387,7 @@ class Backend(private val context: Context) {
         overrideProvider("ya-docs", "totsYaDocsData")
         overrideProvider("mail-docs", "totsMailDocsData")
         overrideProvider("cups", "totsCupsData")
+        overrideProvider("dion", "totsDionData")
 
         // MAX: аккаунт и группа привязываются один раз (WebView), затем сессия
         // переиспользуется. Без привязки провайдер просто не включается.
@@ -2311,6 +2399,23 @@ class Backend(private val context: Context) {
             providerData.put("max", JSONObject().put("group_id", group))
         } else {
             providerData.remove("max")
+        }
+
+        // Dion: назначение TURN получается приложением (WebView) до подключения
+        // и передаётся ядру через TOTS_DION_TURN_FILE, поэтому провайдер несёт
+        // только настройки аккаунта.
+        if (providerData.has("dion") && settings.optBoolean("totsDionEnabled", false)) {
+            val dion = JSONObject((providerData.optJSONObject("dion") ?: JSONObject()).toString())
+            if (settings.optBoolean("totsDionUseSrtp", false)) {
+                dion.put("use_srtp", true)
+            }
+            val customTurn = settings.optString("totsDionCustomTurn", "").trim()
+            if (customTurn.isNotEmpty()) {
+                dion.put("custom_turn_server", customTurn)
+            }
+            providerData.put("dion", dion)
+        } else {
+            providerData.remove("dion")
         }
 
         // ToTS treats every configured provider as a possible fallback. Remove
@@ -2673,6 +2778,78 @@ class Backend(private val context: Context) {
                 },
             )
             currentVkFetcher = fetcher
+            fetcher.start()
+        }
+        return 200 to jsonOk("ok" to true, "needsUi" to false)
+    }
+
+    private fun readDionState(): JSONObject {
+        val dionSessionFile = File(appDir, "dion-session.json")
+        val dionTurnFile = File(appDir, "dion-turn.json")
+        val hasSession = dionSessionFile.exists()
+        var authId = ""
+        var expiresAt = 0L
+        if (hasSession) {
+            try {
+                val json = JSONObject(dionSessionFile.readText())
+                authId = json.optString("authorization_id", "")
+                expiresAt = json.optLong("expires_at", 0)
+            } catch (_: Exception) {}
+        }
+        val now = System.currentTimeMillis() / 1000
+        val isValid = hasSession && authId.isNotEmpty() && expiresAt > now
+        return JSONObject().apply {
+            put("hasSession", isValid)
+            put("hasTurn", dionTurnFile.isFile)
+            put("fetching", dionLoginInProgress)
+            put("progress", if (isValid) 100 else if (dionLoginInProgress) 40 else 0)
+            put("message", if (isValid) "Dion session active"
+                else if (dionLoginInProgress) dionLoginMessage else "")
+            put("authorizationId", authId)
+        }
+    }
+
+    private fun dionLogin(body: String): Pair<Int, String> {
+        if (dionLoginInProgress) return 200 to jsonOk(
+            "ok" to true, "needsUi" to false, "message" to "already in progress"
+        )
+        val act = activity ?: return 500 to jsonErr("activity not attached")
+        dionLoginInProgress = true
+        dionLoginMessage = "Открываю окно авторизации Dion..."
+        addLog("[DION] opening WebView...")
+
+        mainHandler.post {
+            val requestPeer = runCatching { JSONObject(body) }.getOrNull()
+            val requesterPeer = (requestPeer?.optString("peer") ?: "").substringBefore(':')
+            val fetcher = DionWebViewFetcher(
+                activity = act,
+                context = context,
+                peer = requesterPeer,
+                onSuccess = { result ->
+                    dionLoginInProgress = false
+                    dionLoginMessage = ""
+                    // Save Dion session
+                    val dionSessionFile = File(appDir, "dion-session.json")
+                    val sessionJson = JSONObject().apply {
+                        put("authorization_id", result.authorizationId)
+                        put("token", result.token)
+                        put("expires_at", System.currentTimeMillis() / 1000 + result.expiresIn)
+                        put("user_id", result.userId)
+                    }
+                    dionSessionFile.writeText(sessionJson.toString())
+                    addLog("[DION] session saved successfully")
+                    emit("progress", JSONObject().apply {
+                        put("kind", "dion_auth"); put("percent", 100)
+                    })
+                },
+                onError = { message ->
+                    dionLoginInProgress = false
+                    dionLoginMessage = message
+                    addLog("[DION] error: $message")
+                    emit("error", JSONObject().put("message", "DION: $message"))
+                },
+            )
+            currentDionFetcher = fetcher
             fetcher.start()
         }
         return 200 to jsonOk("ok" to true, "needsUi" to false)

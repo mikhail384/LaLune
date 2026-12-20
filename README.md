@@ -2,7 +2,7 @@
 
 <img src="https://count.owenewans.org/Endlad2/LaLune?theme=moebooru&notitle" alt="count" />
 
-Кроссплатформенный VPN-клиент для протоколов **CSQTT**, **ToTS** и **MRTT**. Единый Flutter UI,
+Кроссплатформенный VPN-клиент для протоколов **CSQTT**, **ToTS** и **Jorey**. Единый Flutter UI,
 платформенные бэкенды на Rust / Kotlin / Swift, поддержка десктопа,
 мобильных устройств и роутеров OpenWRT / KeeneticOS.
 
@@ -17,12 +17,12 @@ VK Calls, TURN используется для обхода NAT, WRAP — для
 
 | Платформа | Статус | Стек | Ядро |
 |---|---|---|---|
-| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe`, `mrtt-client-windows-amd64.exe` |
-| Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64`, `mrtt-client-linux-amd64` |
-| macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `client-macos-x86_64` |
-| Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so`, `libmrtt.so` |
+| Windows | ✅ | Flutter + Rust (axum) + Wintun + tray | `client-windows-x86_64.exe` |
+| Linux | ✅ | Flutter + Rust (axum) + TUN | `client-linux-x86_64` |
+| macOS | 🧪 | Flutter + Rust (axum) + utun + DMG installer | `MacOS-core.zip` |
+| Android | ✅ | Flutter + Kotlin + VpnService | `libclient-android-*.so` |
 | iOS 16.7+ | ✅ | Flutter + Swift + userspace SOCKS5 (incy) | `csqtt-core` (static lib) |
-| OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 (MRTT недоступен) |
+| OpenWRT | ✅ | Rust (axum) + `lalune0` + policy routing | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
 | KeeneticOS | ✅ | Rust (axum) + Entware (OPKG) + `lalune0` | встроенные CSQTT / CSQTTR / CSQTT 2.1.9 |
 
 ## Быстрая установка
@@ -54,20 +54,20 @@ curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/insta
 curl -fsSL https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/install-macos.sh | bash
 ```
 
-Что делает: сначала скачивает DMG и совместимые ядра, затем подключает DMG
-как диск, устанавливает `LaLune.app` в `/Applications`, а бинарники ядер —
-в `~/.la-lune/`. Для установки в `/Applications` запросит пароль администратора.
+Установщик скачивает DMG с готовыми ядрами и копирует `LaLune.app` в
+`/Applications`. При первом запуске бэкенд копирует ядра в `~/.la-lune/`.
+Ядра также доступны отдельно в `MacOS-core.zip`. ToTS на macOS доступен на Apple Silicon.
 
 ### OpenWRT (роутер: aarch64, x86_64, i386, mips/mipsel, arm)
 
 ```
-wget -O - https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh | sh
+wget -O /tmp/openwrt.sh https://raw.githubusercontent.com/Endlad2/LaLune/main/Installer/openwrt.sh && sh /tmp/openwrt.sh
 ```
 
 Что делает: выбирает backend под архитектуру роутера, устанавливает
 `firewall4`/`nftables` и kernel NAT modules, проверяет реальную поддержку
 `masquerade`, устанавливает API и LuCI-панель, затем запускает
-`lalune-openwrt-backend` на `0.0.0.0:1062`. В LuCI появится
+`lalune-openwrt-backend` на `0.0.0.0:1062` и проверяет ответ `/ping`. В LuCI появится
 **Службы → LaLune VPN**: профили, Connect/Disconnect/Reconnect, состояние,
 статистика и логи. LuCI обращается к локальному API через rpcd/ubus.
 Мобильный и desktop-клиенты продолжают управлять тем же API на TCP/1062.
@@ -359,49 +359,18 @@ GitHub Actions workflow `.github/workflows/build.yml` собирает:
 - **LaLune** — [@Endlad7373](https://github.com/Endlad2) & **LaLune Team**
 - **CSQTT** — [@amurcanov](https://github.com/amurcanov)
 
-## MRTT
+## Jorey
 
-**MRTT** — туннель через TURN-серверы звонков VK и MAX
-([Endlad2/MRTT](https://github.com/Endlad2/MRTT), форк
-[ttrroyy/MRTT](https://github.com/ttrroyy/MRTT), GPL-3.0). Для провайдера
-соединение выглядит как обычный звонок, а трафик выходит в интернет через VPS.
+LaLune принимает `jorey://` из отдельного конфига и из подписки LaLuneSUB.
+Установщики Windows, Linux и macOS получают ядро `lalune-jorey` из релиза
+или включают его в пакет. На Android оно входит в APK. Приложение проверяет
+соединение с сервером Jorey до запуска TUN. На настольных системах ядро
+исключает оба адреса транспорта Jorey из маршрутов TUN.
 
-* **Ссылки.** `mrtt://<base64url>` — зашифрованная ссылка (AES-256-GCM, ключ
-  из строки `mrtt-chiper-key`), внутри `connect?...` с адресом, паролем и, в
-  версии 3, серверной привязкой TURN. `mrttsub://` — подписка с набором
-  профилей. Пароль и привязки извлекаются при каждом запуске, поэтому
-  перепривязка аккаунта на сервере не меняет конфиг.
-* **Ядро.** Собирается из закреплённой ревизии `Endlad2/MRTT` в CI и лежит
-  рядом с клиентом (`mrtt-client`), а при первом подключении копируется в
-  `~/.la-lune/`. Ядро работает в packet-режиме: LaLune сама создаёт TUN и
-  обменивается с ним сырыми IP-пакетами по UDP на `127.0.0.1:52230`, адрес,
-  DNS и MTU приходят от сервера строкой `MRTT_RAWCONF|ip|dns|mtu`. На Android
-  TUN создаёт `VpnService`, на десктопе — Wintun/`tun`.
-* **Настройки.** В разделе «Настройки MRTT»: потоки (1–162), маскировка
-  audio/video, TURN-транспорт UDP/TCP, DNS (Яндекс, Cloudflare, Google, DoH,
-  операторский), режим капчи (auto / WebView / RJS), свой device id, «Без
-  DTLS», режим SRTP (auto/dtls/wrap) и свои TURN-адреса.
-* **Аккаунты.** TURN можно взять тремя способами: серверная привязка VK/MAX
-  из ссылки (VPS держит аккаунт, клиенту он не нужен), личный MAX (TURN
-  выдаёт страница MAX) или VK-хеши, как у CSQTT. Переключатель «Привязка
-  сервера» выбирает VK или MAX, если сервер выдал оба.
-
-### MAX в MRTT
-
-MAX разрешает только один сокет приложения на аккаунт, поэтому TURN для
-звонка выдаёт сама страница MAX:
-
-* на Android — невидимый WebView (`MaxTurnBridge`), как в ToTS;
-* на десктопе — помощник `lalune-max-turn` (Chromium с профилем
-  `~/.la-lune/max-browser`), который LaLune запускает на время подключения.
-
-Оба пишут `~/.la-lune/max-turn.json`, а ядро MRTT перечитывает файл, когда
-назначение TURN истекает. Привязка группы общая с ToTS
-(`~/.la-lune/max-binding.json`): нажмите «Привязать» в строке MAX, войдите в
-аккаунт и откройте нужную группу.
-
-MRTT недоступен на iOS и OpenWRT: там нет системного TUN-провайдера для
-packet-режима в этой сборке.
+Мост tun2proxy передаёт IPv4/TCP из TUN через SOCKS5. Запросы DNS
+идут по TCP через тот же SOCKS5.
+iOS и OpenWRT поддерживают другие способы подключения, поэтому профили Jorey
+для этих платформ можно использовать во внешнем клиенте.
 
 ## MAX в ToTS
 

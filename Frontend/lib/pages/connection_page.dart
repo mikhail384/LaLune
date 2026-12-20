@@ -112,6 +112,11 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
         }
       }
     }
+    if (sel.protocol.toLowerCase() == 'jorey' &&
+        (defaultTargetPlatform == TargetPlatform.iOS || kIsWeb)) {
+      Toast.show(context, 'Для подключения используйте клиент Jorey.', isError: true);
+      return;
+    }
     // Новое подключение — новый лог: стираем старые записи в момент нажатия.
     await ref.read(logsProvider.notifier).clear();
     if (!mounted) return;
@@ -268,7 +273,7 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
     if (detected == null) {
       Toast.show(
         context,
-        'QR не похож на CSQTT, CSQTTR, ToTS, WDTToR, MRTT или ссылку подписки',
+        'QR не похож на CSQTT, CSQTTR, ToTS, WDTToR, MRTT, Soar или ссылку подписки',
         isError: true,
         duration: const Duration(seconds: 5),
       );
@@ -554,118 +559,122 @@ class _ConnectionPageState extends ConsumerState<ConnectionPage> {
                   ),
                   if (showTraffic) ...[
                     const SizedBox(height: 14),
-                    Container(
-                      key: _snow.traffic,
-                      width: double.infinity,
-                      constraints: const BoxConstraints(maxWidth: 400),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.045),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.white.withOpacity(0.08)),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _TrafficValue(
-                                  icon: Icons.south,
-                                  label: 'Входящий',
-                                  value: _formatTrafficRate(vpn.rxRate),
-                                  color: const Color(0xFF7CFF9A),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _TrafficValue(
-                                  icon: Icons.north,
-                                  label: 'Исходящий',
-                                  value: _formatTrafficRate(vpn.txRate),
-                                  color: const Color(0xFF91B8FF),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 9),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '↓ ${_formatTrafficBytes(vpn.rxBytes)}',
-                                  style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  '↑ ${_formatTrafficBytes(vpn.txBytes)}',
-                                  textAlign: TextAlign.end,
-                                  style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (activeConfig?.isTots == true) ...[
-                            const SizedBox(height: 7),
-                            Divider(height: 1, color: Colors.white.withOpacity(0.08)),
-                            const SizedBox(height: 7),
+                    SnowCard.traffic(
+                      child: Container(
+                        key: _snow.traffic,
+                        width: double.infinity,
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.045),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white.withOpacity(0.08)),
+                        ),
+                        child: Column(
+                          children: [
                             Row(
                               children: [
-                                Icon(Icons.hub_outlined, size: 13, color: Colors.white.withOpacity(0.55)),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'ToTS Workers: ${vpn.workers}/${vpn.workersTarget}',
-                                  style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.62)),
+                                Expanded(
+                                  child: _TrafficValue(
+                                    icon: Icons.south,
+                                    label: 'Входящий',
+                                    value: _formatTrafficRate(vpn.rxRate),
+                                    color: const Color(0xFF7CFF9A),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _TrafficValue(
+                                    icon: Icons.north,
+                                    label: 'Исходящий',
+                                    value: _formatTrafficRate(vpn.txRate),
+                                    color: const Color(0xFF91B8FF),
+                                  ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 5),
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 3,
+                            const SizedBox(height: 9),
+                            Row(
                               children: [
-                                _ProviderWorkers(label: 'VK', count: vpn.workersVk),
-                                _ProviderWorkers(label: 'VK Workspace', count: vpn.workersVkWorkspace),
-                                _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
-                                _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
-                                _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
-                                _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),
-                                _ProviderWorkers(label: 'Cups', count: vpn.workersCups),
+                                Expanded(
+                                  child: Text(
+                                    '↓ ${_formatTrafficBytes(vpn.rxBytes)}',
+                                    style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    '↑ ${_formatTrafficBytes(vpn.txBytes)}',
+                                    textAlign: TextAlign.end,
+                                    style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.58)),
+                                  ),
+                                ),
                               ],
                             ),
+                            if (activeConfig?.isTots == true) ...[
+                              const SizedBox(height: 7),
+                              Divider(height: 1, color: Colors.white.withOpacity(0.08)),
+                              const SizedBox(height: 7),
+                              Row(
+                                children: [
+                                  Icon(Icons.hub_outlined, size: 13, color: Colors.white.withOpacity(0.55)),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'ToTS Workers: ${vpn.workers}/${vpn.workersTarget}',
+                                    style: TextStyle(fontSize: 11, color: Colors.white.withOpacity(0.62)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 3,
+                                children: [
+                                  _ProviderWorkers(label: 'VK', count: vpn.workersVk),
+                                  _ProviderWorkers(label: 'VK Workspace', count: vpn.workersVkWorkspace),
+                                  _ProviderWorkers(label: 'MAX', count: vpn.workersMax),
+                                  _ProviderWorkers(label: 'Jazz', count: vpn.workersJazz),
+                                  _ProviderWorkers(label: 'Ya Docs', count: vpn.workersYaDocs),
+                                  _ProviderWorkers(label: 'Mail', count: vpn.workersMailDocs),
+                                  _ProviderWorkers(label: 'Cups', count: vpn.workersCups),
+                                ],
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ],
                   const SizedBox(height: 22),
-                  ConfigSelector(
-                    key: _snow.profiles,
-                    configs: plainConfigs,
-                    selectedId: configsState.selectedId,
-                    subscriptions: subsState.items,
-                    expandedSubs: subsState.expanded,
-                    refreshingSubs: subsState.refreshing,
-                    onRefreshSubs: _refreshSubscriptions,
-                    measuringPings: _measuringPings,
-                    attemptedPings: _attemptedPings,
-                    activeProfileOnly: vpn.connected,
-                    pings: _profilePings,
-                    onMeasurePings: _measureAllPings,
-                    onToggleSub: (s) => ref
-                        .read(subscriptionsProvider.notifier)
-                        .toggleExpanded(s.id),
-                    onOpenSubControl: _openSubControl,
-                    onDeleteSub: _confirmDeleteSub,
-                    onSelectSubConfig: _selectSubConfig,
-                    onSelect: (cfg) =>
-                        ref.read(configsProvider.notifier).select(cfg.id),
-                    onDelete: _confirmDelete,
-                    loaded: configsState.loaded,
-                    loading: configsState.loading,
-                    error: configsState.loadError,
-                    onRetry: () =>
-                        ref.read(configsProvider.notifier).reload(),
+                  SnowCard.profiles(
+                    child: ConfigSelector(
+                      key: _snow.profiles,
+                      configs: plainConfigs,
+                      selectedId: configsState.selectedId,
+                      subscriptions: subsState.items,
+                      expandedSubs: subsState.expanded,
+                      refreshingSubs: subsState.refreshing,
+                      onRefreshSubs: _refreshSubscriptions,
+                      measuringPings: _measuringPings,
+                      attemptedPings: _attemptedPings,
+                      activeProfileOnly: vpn.connected,
+                      pings: _profilePings,
+                      onMeasurePings: _measureAllPings,
+                      onToggleSub: (s) => ref
+                          .read(subscriptionsProvider.notifier)
+                          .toggleExpanded(s.id),
+                      onOpenSubControl: _openSubControl,
+                      onDeleteSub: _confirmDeleteSub,
+                      onSelectSubConfig: _selectSubConfig,
+                      onSelect: (cfg) =>
+                          ref.read(configsProvider.notifier).select(cfg.id),
+                      onDelete: _confirmDelete,
+                      loaded: configsState.loaded,
+                      loading: configsState.loading,
+                      error: configsState.loadError,
+                      onRetry: () =>
+                          ref.read(configsProvider.notifier).reload(),
+                    ),
                   ),
                 ],
               ),
