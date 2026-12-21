@@ -388,6 +388,7 @@ jobs:
           grep -Fi "certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0" "$RUNNER_TEMP/lalune-apk-certs.txt"
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           "$AAPT" dump badging "$APK" | grep -F "versionCode='1001032' versionName='1.1.32'"
+          unzip -p "$APK" assets/flutter_assets/assets/THIRD_PARTY_NOTICES.txt | cmp - Assets/THIRD_PARTY_NOTICES.txt
           sha256sum "$APK"
 
       - name: Stage Android core archive
@@ -785,6 +786,7 @@ jobs:
           grep -Fi "certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0" "$RUNNER_TEMP/lalune-apk-certs.txt"
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
           "$AAPT" dump badging "$APK" | grep -F "versionCode='1001032' versionName='1.1.32'"
+          unzip -p "$APK" assets/flutter_assets/assets/THIRD_PARTY_NOTICES.txt | cmp - Assets/THIRD_PARTY_NOTICES.txt
           sha256sum "$APK"
 
       - name: Stage Android core archive
