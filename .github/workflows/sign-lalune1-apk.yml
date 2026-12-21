@@ -168,11 +168,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for repo in csqtt-core csqttr-core; do
-            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
-            test -n "$tag" && test "$tag" != null
-            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
-          done
+          printf "%s\n" "csqtt-core=2026.10.23.20.54" "csqttr-core=2026.11.14.07.32" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v4
         id: published_cores
@@ -303,7 +299,7 @@ jobs:
         id: frontend
         with:
           path: android-unsigned.apk
-          key: android-j5-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.31-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
+          key: android-j5-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.32-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -335,7 +331,7 @@ jobs:
         working-directory: Frontend
         env:
           LALUNE_CI_UNSIGNED: "true"
-          LALUNE_RELEASE_TAG: 1.1.31
+          LALUNE_RELEASE_TAG: 1.1.32
         run: |
           set -euo pipefail
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
@@ -388,7 +384,11 @@ jobs:
           done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/lalune-apk-certs.txt"
+          grep -Fi "certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0" "$RUNNER_TEMP/lalune-apk-certs.txt"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          "$AAPT" dump badging "$APK" | grep -F "versionCode='1001032' versionName='1.1.32'"
+          sha256sum "$APK"
 
       - name: Stage Android core archive
         run: cp tots-android-multiabi.zip Output/
@@ -564,11 +564,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for repo in csqtt-core csqttr-core; do
-            tag=$(gh api "repos/Endlad2/$repo/releases/latest" --jq .tag_name)
-            test -n "$tag" && test "$tag" != null
-            echo "$repo=$tag" >> "$GITHUB_OUTPUT"
-          done
+          printf "%s\n" "csqtt-core=2026.10.23.20.54" "csqttr-core=2026.11.14.07.32" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v4
         id: published_cores
@@ -699,7 +695,7 @@ jobs:
         id: frontend
         with:
           path: android-unsigned.apk
-          key: android-honor-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.31-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
+          key: android-honor-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.32-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -731,7 +727,7 @@ jobs:
         working-directory: Frontend
         env:
           LALUNE_CI_UNSIGNED: "true"
-          LALUNE_RELEASE_TAG: 1.1.31
+          LALUNE_RELEASE_TAG: 1.1.32
         run: |
           set -euo pipefail
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
@@ -785,7 +781,11 @@ jobs:
           done
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
           [ -x "$APKSIGNER" ] || { echo "::error::apksigner not found in Android SDK build-tools"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/lalune-apk-certs.txt"
+          grep -Fi "certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0" "$RUNNER_TEMP/lalune-apk-certs.txt"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          "$AAPT" dump badging "$APK" | grep -F "versionCode='1001032' versionName='1.1.32'"
+          sha256sum "$APK"
 
       - name: Stage Android core archive
         run: cp tots-android-multiabi.zip Output/
