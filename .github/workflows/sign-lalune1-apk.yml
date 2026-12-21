@@ -303,7 +303,7 @@ jobs:
         id: frontend
         with:
           path: android-unsigned.apk
-          key: android-j5-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.29-23ee7e1-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
+          key: android-j5-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.30-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -335,7 +335,7 @@ jobs:
         working-directory: Frontend
         env:
           LALUNE_CI_UNSIGNED: "true"
-          LALUNE_RELEASE_TAG: 1.1.29-23ee7e1
+          LALUNE_RELEASE_TAG: 1.1.30
         run: |
           set -euo pipefail
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
@@ -699,7 +699,7 @@ jobs:
         id: frontend
         with:
           path: android-unsigned.apk
-          key: android-honor-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.29-23ee7e1-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
+          key: android-honor-${{ runner.arch }}-${{ env.FLUTTER_VERSION }}-1.1.30-${{ hashFiles('Frontend/lib/**', 'Frontend/shaders/**', 'Frontend/pubspec.*', 'Frontend/android/**', 'Frontend/android/app/src/main/jniLibs/**/*.so', 'Assets/**', 'Core/*.lua', 'tots-android-multiabi.zip', 'make_icons.py', '.github/workflows/build.yml') }}
 
       - name: Copy Lua scripts to assets
         shell: bash
@@ -731,7 +731,7 @@ jobs:
         working-directory: Frontend
         env:
           LALUNE_CI_UNSIGNED: "true"
-          LALUNE_RELEASE_TAG: 1.1.29-23ee7e1
+          LALUNE_RELEASE_TAG: 1.1.30
         run: |
           set -euo pipefail
           defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
