@@ -37,6 +37,7 @@ import '../widgets/openwrt_install_modal.dart';
 import '../widgets/server_install_dialog.dart';
 import '../api/server_ssh_install.dart';
 import '../widgets/server_ssh_dialog.dart';
+import '../widgets/panel_setup_report.dart';
 import '../state/server_install_job.dart';
 import '../widgets/saved_servers_dialog.dart';
 import '../state/saved_servers.dart';
@@ -545,6 +546,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   label: const Text('Сохранённые серверы'),
                 ),
               if (job.result case final result?) ServerInstallResultDetails(result: result),
+              if (job.panelSetup case final setup?) PanelSetupReport(snapshot: setup),
               if (job.error case final error?) Text(error),
             ],
           ),
@@ -888,13 +890,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       'vk', 'jazz', 'ya-docs', 'mail-docs', 'cups', 'telemost',
       'wb-chat', 'max', 'vk-workspace', 'mine-turns',
     };
-    if (fields.keys.any(providerKeys.contains)) return fields;
     final primary = (decoded['provider'] ?? 'vk').toString();
+    const workspace = {'vk-workspace', 'workspace', 'vk-teams', 'myteam'};
+    final normalized = fields.keys.any(providerKeys.contains)
+        ? fields
+        : {primary: fields};
     return {
-      if (const {'workspace', 'vk-teams', 'myteam'}.contains(primary))
-        'vk-workspace': fields
-      else
-        primary: fields,
+      ...normalized,
+      // Workspace needs no fields, but only offer it if the profile names it.
+      if (workspace.contains(primary)) 'vk-workspace': <String, dynamic>{},
     };
   }
 
@@ -913,7 +917,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   void _missingTotsProviderData(String provider) {
-    Toast.show(context, 'Для $provider не указаны provider data', isError: true);
+    final message = provider == 'vk-workspace'
+        ? 'VK Workspace не предусмотрен в этом профиле ToTS'
+        : 'Для $provider не указаны provider data';
+    Toast.show(context, message, isError: true);
   }
 
   void _setTotsProviderEnabled(String provider, bool value) {

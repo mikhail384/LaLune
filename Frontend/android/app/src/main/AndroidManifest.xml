@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="1001015"
-    android:versionName="1.1.15"
+    android:versionCode="1001031"
+    android:versionName="1.1.31"
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Сеть -->
@@ -83,7 +83,8 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Long-press on the Quick Settings tile opens LaLune. -->
+
+            <!-- Long-press the Quick Settings tile to open LaLune. -->
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
