@@ -25,12 +25,12 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: mikhail384/LaLune1
-        ref: cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4
+        ref: 46ebe34ddd352f821cea4bca3b8e18671b46e8d3
         persist-credentials: false
     - name: Check pinned source and mandatory test file
       run: 'set -eu
 
-        [ "$(git rev-parse HEAD)" = "cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4" ]
+        [ "$(git rev-parse HEAD)" = "46ebe34ddd352f821cea4bca3b8e18671b46e8d3" ]
 
         git ls-files --error-unmatch -- Backend/Android/Tests/qa1133/verify.sh'
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -77,7 +77,7 @@ jobs:
       id: csqtt_link
       with:
         path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
-        key: stage1133-cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4-j5-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+        key: stage1133-46ebe34ddd352f821cea4bca3b8e18671b46e8d3-j5-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
     - name: Build csqtt-link for Android (all ABIs)
       if: steps.csqtt_link.outputs.cache-hit != 'true'
       shell: bash
@@ -129,7 +129,7 @@ jobs:
           Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
 
           '
-        key: stage1133-cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4-j5-android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
+        key: stage1133-46ebe34ddd352f821cea4bca3b8e18671b46e8d3-j5-android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
           }}
     - name: Download core binaries (jniLibs)
       if: steps.published_cores.outputs.cache-hit != 'true'
@@ -156,7 +156,7 @@ jobs:
       id: tots
       with:
         path: tots-android-multiabi.zip
-        key: stage1133-cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4-j5-android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+        key: stage1133-46ebe34ddd352f821cea4bca3b8e18671b46e8d3-j5-android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
     - name: Checkout ToTS
       if: steps.tots.outputs.cache-hit != 'true'
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -249,7 +249,7 @@ jobs:
 
         cp Assets/THIRD_PARTY_NOTICES.txt unsigned/
 
-        printf ''%s\n'' cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4 > unsigned/commit.txt
+        printf ''%s\n'' 46ebe34ddd352f821cea4bca3b8e18671b46e8d3 > unsigned/commit.txt
 
         cd unsigned && sha256sum android-unsigned.apk THIRD_PARTY_NOTICES.txt > SHA256SUMS'
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -273,12 +273,12 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: mikhail384/LaLune1
-        ref: cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4
+        ref: 46ebe34ddd352f821cea4bca3b8e18671b46e8d3
         persist-credentials: false
     - name: Check pinned source and mandatory test file
       run: 'set -eu
 
-        [ "$(git rev-parse HEAD)" = "cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4" ]
+        [ "$(git rev-parse HEAD)" = "46ebe34ddd352f821cea4bca3b8e18671b46e8d3" ]
 
         git ls-files --error-unmatch -- Backend/Android/Tests/qa1133/verify.sh'
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -325,7 +325,7 @@ jobs:
       id: csqtt_link
       with:
         path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
-        key: stage1133-cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4-arm64-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+        key: stage1133-46ebe34ddd352f821cea4bca3b8e18671b46e8d3-arm64-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
     - name: Build csqtt-link for Android (all ABIs)
       if: steps.csqtt_link.outputs.cache-hit != 'true'
       shell: bash
@@ -377,7 +377,7 @@ jobs:
           Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
 
           '
-        key: stage1133-cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4-arm64-honor-all-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
+        key: stage1133-46ebe34ddd352f821cea4bca3b8e18671b46e8d3-arm64-honor-all-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
           }}
     - name: Download core binaries (jniLibs)
       if: steps.published_cores.outputs.cache-hit != 'true'
@@ -404,7 +404,7 @@ jobs:
       id: tots
       with:
         path: tots-android-multiabi.zip
-        key: stage1133-cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4-arm64-honor-all-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+        key: stage1133-46ebe34ddd352f821cea4bca3b8e18671b46e8d3-arm64-honor-all-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
     - name: Checkout ToTS
       if: steps.tots.outputs.cache-hit != 'true'
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -497,7 +497,7 @@ jobs:
 
         cp Assets/THIRD_PARTY_NOTICES.txt unsigned/
 
-        printf ''%s\n'' cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4 > unsigned/commit.txt
+        printf ''%s\n'' 46ebe34ddd352f821cea4bca3b8e18671b46e8d3 > unsigned/commit.txt
 
         cd unsigned && sha256sum android-unsigned.apk THIRD_PARTY_NOTICES.txt > SHA256SUMS'
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -515,12 +515,12 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: mikhail384/LaLune1
-        ref: cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4
+        ref: 46ebe34ddd352f821cea4bca3b8e18671b46e8d3
         persist-credentials: false
     - name: Run mandatory candidate-owned approved app-local lifecycle/status regression; no network providers
       run: 'set -euo pipefail
 
-        [ "$(git rev-parse HEAD)" = "cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4" ]
+        [ "$(git rev-parse HEAD)" = "46ebe34ddd352f821cea4bca3b8e18671b46e8d3" ]
 
         bash Backend/Android/Tests/qa1133/verify.sh'
   sign-j5:
@@ -536,7 +536,7 @@ jobs:
         path: unsigned
     - name: Inspect pinned, immutable unsigned input and permissions against official 1.1.32
       env:
-        SHA: cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4
+        SHA: 46ebe34ddd352f821cea4bca3b8e18671b46e8d3
         PKG: com.lalune.lalune.j5
         ABI: armeabi-v7a
         ASSET: LaLune-J5.apk
@@ -629,7 +629,7 @@ jobs:
         path: unsigned
     - name: Inspect pinned, immutable unsigned input and permissions against official 1.1.32
       env:
-        SHA: cc2a7ec620e2a3ad767d8bed435fb71ff8fb96f4
+        SHA: 46ebe34ddd352f821cea4bca3b8e18671b46e8d3
         PKG: com.lalune.lalune.test
         ABI: arm64-v8a
         ASSET: LaLune-Android.apk
