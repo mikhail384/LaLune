@@ -1,14 +1,14 @@
-name: LaLune local admission QA — staging only, publish disabled
+name: LaLune local state and lifecycle telemetry QA — staging only
 'on':
   push:
     branches:
-    - qa/stage-local-admission-20261222
+    - qa/stage-local-telemetry-20261222
     paths:
     - .github/workflows/staged-1133.yml
 permissions:
   contents: read
 concurrency:
-  group: lalune-stage-local-admission-20261222
+  group: lalune-stage-local-telemetry-20261222
   cancel-in-progress: false
 env:
   PYTHONIOENCODING: utf-8
@@ -25,12 +25,12 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: mikhail384/LaLune1
-        ref: 8f830f2a8149aa59ba5a78c40f470f4cdbee8491
+        ref: bba950105adea9380e37dba8d256d5a7e0eb9fd7
         persist-credentials: false
     - name: Check pinned source and mandatory test file
       run: 'set -eu
 
-        [ "$(git rev-parse HEAD)" = "8f830f2a8149aa59ba5a78c40f470f4cdbee8491" ]
+        [ "$(git rev-parse HEAD)" = "bba950105adea9380e37dba8d256d5a7e0eb9fd7" ]
 
         git ls-files --error-unmatch -- Backend/Android/Tests/qa1133/verify.sh'
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -77,7 +77,7 @@ jobs:
       id: csqtt_link
       with:
         path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
-        key: stage1133-8f830f2a8149aa59ba5a78c40f470f4cdbee8491-j5-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+        key: stage1133-bba950105adea9380e37dba8d256d5a7e0eb9fd7-j5-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
     - name: Build csqtt-link for Android (all ABIs)
       if: steps.csqtt_link.outputs.cache-hit != 'true'
       shell: bash
@@ -98,6 +98,9 @@ jobs:
         printf '%s  %s\n' a81c19c1b44aad11e6fb89c2d877e479361fa10468298ee8a6f04077c4570594 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch' | sha256sum -c
         git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
         git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        printf '%s  %s\n' 195a502b769b0f7c976aea675181bfc362d58c816bc44b256bbd9b9cc61550f1 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
         git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
         git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
     - name: Copy Android backend
@@ -139,7 +142,7 @@ jobs:
           Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
 
           '
-        key: stage1133-8f830f2a8149aa59ba5a78c40f470f4cdbee8491-j5-android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
+        key: stage1133-bba950105adea9380e37dba8d256d5a7e0eb9fd7-j5-android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
           }}
     - name: Download core binaries (jniLibs)
       if: steps.published_cores.outputs.cache-hit != 'true'
@@ -166,7 +169,7 @@ jobs:
       id: tots
       with:
         path: tots-android-multiabi.zip
-        key: stage1133-8f830f2a8149aa59ba5a78c40f470f4cdbee8491-j5-android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+        key: stage1133-bba950105adea9380e37dba8d256d5a7e0eb9fd7-j5-android-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
     - name: Checkout ToTS
       if: steps.tots.outputs.cache-hit != 'true'
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -185,6 +188,12 @@ jobs:
         test "$(git rev-parse HEAD)" = f818d3052312e6fb84917fd14c302697b611934e
         git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-QA.patch'
         git apply '../Backend/Android/Tests/qa1133/tots-local-admission-QA.patch'
+        printf '%s  %s\n' 8e373dabf2032378042096be5b9a9c8b8d70ae3d7ab718624452a00389263d93 '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch' | sha256sum -c
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch'
+        printf '%s  %s\n' ef54224e3ffd6230ed6355b07e6c9c03f07608a153b605a383cafd8de384a12c '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch' | sha256sum -c
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch'
     - name: Build and package Android ToTS core
       if: steps.tots.outputs.cache-hit != 'true'
       shell: bash
@@ -202,6 +211,8 @@ jobs:
         set -euo pipefail
         for abi in arm64-v8a armeabi-v7a x86_64; do
           grep -aFq 'local offline admission observer initialized (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          grep -aFq 'local physical accepted record (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          grep -aFq 'local worker lifecycle stages (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
         done
     - name: Build Android Soar core
       shell: bash
@@ -276,7 +287,7 @@ jobs:
 
         cp Assets/THIRD_PARTY_NOTICES.txt unsigned/
 
-        printf ''%s\n'' 8f830f2a8149aa59ba5a78c40f470f4cdbee8491 > unsigned/commit.txt
+        printf ''%s\n'' bba950105adea9380e37dba8d256d5a7e0eb9fd7 > unsigned/commit.txt
 
         cd unsigned && sha256sum android-unsigned.apk THIRD_PARTY_NOTICES.txt > SHA256SUMS'
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -300,12 +311,12 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: mikhail384/LaLune1
-        ref: 8f830f2a8149aa59ba5a78c40f470f4cdbee8491
+        ref: bba950105adea9380e37dba8d256d5a7e0eb9fd7
         persist-credentials: false
     - name: Check pinned source and mandatory test file
       run: 'set -eu
 
-        [ "$(git rev-parse HEAD)" = "8f830f2a8149aa59ba5a78c40f470f4cdbee8491" ]
+        [ "$(git rev-parse HEAD)" = "bba950105adea9380e37dba8d256d5a7e0eb9fd7" ]
 
         git ls-files --error-unmatch -- Backend/Android/Tests/qa1133/verify.sh'
     - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -352,7 +363,7 @@ jobs:
       id: csqtt_link
       with:
         path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
-        key: stage1133-8f830f2a8149aa59ba5a78c40f470f4cdbee8491-arm64-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+        key: stage1133-bba950105adea9380e37dba8d256d5a7e0eb9fd7-arm64-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
     - name: Build csqtt-link for Android (all ABIs)
       if: steps.csqtt_link.outputs.cache-hit != 'true'
       shell: bash
@@ -373,6 +384,9 @@ jobs:
         printf '%s  %s\n' a81c19c1b44aad11e6fb89c2d877e479361fa10468298ee8a6f04077c4570594 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch' | sha256sum -c
         git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
         git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        printf '%s  %s\n' 195a502b769b0f7c976aea675181bfc362d58c816bc44b256bbd9b9cc61550f1 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
         git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
         git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
     - name: Copy Android backend
@@ -414,7 +428,7 @@ jobs:
           Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
 
           '
-        key: stage1133-8f830f2a8149aa59ba5a78c40f470f4cdbee8491-arm64-honor-all-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
+        key: stage1133-bba950105adea9380e37dba8d256d5a7e0eb9fd7-arm64-honor-all-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
           }}
     - name: Download core binaries (jniLibs)
       if: steps.published_cores.outputs.cache-hit != 'true'
@@ -441,7 +455,7 @@ jobs:
       id: tots
       with:
         path: tots-android-multiabi.zip
-        key: stage1133-8f830f2a8149aa59ba5a78c40f470f4cdbee8491-arm64-honor-all-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
+        key: stage1133-bba950105adea9380e37dba8d256d5a7e0eb9fd7-arm64-honor-all-tots-ndk27.0.12077973-${{ env.TOTS_REVISION }}-${{ steps.tools.outputs.id }}-${{ hashFiles('.github/workflows/build.yml') }}
     - name: Checkout ToTS
       if: steps.tots.outputs.cache-hit != 'true'
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -460,6 +474,12 @@ jobs:
         test "$(git rev-parse HEAD)" = f818d3052312e6fb84917fd14c302697b611934e
         git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-QA.patch'
         git apply '../Backend/Android/Tests/qa1133/tots-local-admission-QA.patch'
+        printf '%s  %s\n' 8e373dabf2032378042096be5b9a9c8b8d70ae3d7ab718624452a00389263d93 '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch' | sha256sum -c
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch'
+        printf '%s  %s\n' ef54224e3ffd6230ed6355b07e6c9c03f07608a153b605a383cafd8de384a12c '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch' | sha256sum -c
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch'
     - name: Build and package Android ToTS core
       if: steps.tots.outputs.cache-hit != 'true'
       shell: bash
@@ -477,6 +497,8 @@ jobs:
         set -euo pipefail
         for abi in arm64-v8a armeabi-v7a x86_64; do
           grep -aFq 'local offline admission observer initialized (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          grep -aFq 'local physical accepted record (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          grep -aFq 'local worker lifecycle stages (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
         done
     - name: Build Android Soar core
       shell: bash
@@ -551,7 +573,7 @@ jobs:
 
         cp Assets/THIRD_PARTY_NOTICES.txt unsigned/
 
-        printf ''%s\n'' 8f830f2a8149aa59ba5a78c40f470f4cdbee8491 > unsigned/commit.txt
+        printf ''%s\n'' bba950105adea9380e37dba8d256d5a7e0eb9fd7 > unsigned/commit.txt
 
         cd unsigned && sha256sum android-unsigned.apk THIRD_PARTY_NOTICES.txt > SHA256SUMS'
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -569,12 +591,12 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: mikhail384/LaLune1
-        ref: 8f830f2a8149aa59ba5a78c40f470f4cdbee8491
+        ref: bba950105adea9380e37dba8d256d5a7e0eb9fd7
         persist-credentials: false
     - name: Run mandatory candidate-owned approved app-local lifecycle/status regression; no network providers
       run: 'set -euo pipefail
 
-        [ "$(git rev-parse HEAD)" = "8f830f2a8149aa59ba5a78c40f470f4cdbee8491" ]
+        [ "$(git rev-parse HEAD)" = "bba950105adea9380e37dba8d256d5a7e0eb9fd7" ]
 
         bash Backend/Android/Tests/qa1133/verify.sh'
     - name: Default-disabled app adapter tests (synthetic only)
@@ -584,11 +606,15 @@ jobs:
         printf '%s  %s\n' 65680826823c49537b4b6b5f9dc3d5cf32f8142a7cbb31244525df10a89f56b7 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch' | sha256sum -c
         git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
         git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        printf '%s  %s\n' 195a502b769b0f7c976aea675181bfc362d58c816bc44b256bbd9b9cc61550f1 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
         tmp="$(mktemp -d)"
         trap 'rm -rf "$tmp"' EXIT
         src=Frontend/android/app/src/main/java/com/lalune/lalune
-        javac --release 17 -d "$tmp" "$src"/PhysicalNetworkObservation.java "$src"/LocalNetworkGatePublisher.java "$src"/LocalPhysicalStateQaConfig.java "$src"/LocalPhysicalStateQaSession.java Backend/Android/Tests/LocalPhysicalStateQaSessionTest.java
+        javac --release 17 -d "$tmp" "$src"/PhysicalNetworkObservation.java "$src"/LocalNetworkGatePublisher.java "$src"/LocalPhysicalStateQaConfig.java "$src"/LocalPhysicalStateQaSession.java Backend/Android/Tests/LocalPhysicalStateQaSessionTest.java Backend/Android/Tests/LocalPhysicalStateTelemetryTest.java
         java -cp "$tmp" com.lalune.lalune.LocalPhysicalStateQaSessionTest
+        java -cp "$tmp" com.lalune.lalune.LocalPhysicalStateTelemetryTest
         git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
   sign-j5:
     runs-on: ubuntu-24.04
@@ -603,7 +629,7 @@ jobs:
         path: unsigned
     - name: Inspect pinned, immutable unsigned input and permissions against official 1.1.32
       env:
-        SHA: 8f830f2a8149aa59ba5a78c40f470f4cdbee8491
+        SHA: bba950105adea9380e37dba8d256d5a7e0eb9fd7
         PKG: com.lalune.lalune.j5
         ABI: armeabi-v7a
         ASSET: LaLune-J5.apk
@@ -696,7 +722,7 @@ jobs:
         path: unsigned
     - name: Inspect pinned, immutable unsigned input and permissions against official 1.1.32
       env:
-        SHA: 8f830f2a8149aa59ba5a78c40f470f4cdbee8491
+        SHA: bba950105adea9380e37dba8d256d5a7e0eb9fd7
         PKG: com.lalune.lalune.test
         ABI: arm64-v8a
         ASSET: LaLune-Android.apk
