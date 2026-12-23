@@ -1,0 +1,478 @@
+name: LaLune J5 workspace-cache QA — no publication
+'on':
+  push:
+    branches:
+    - qa/j5-workspace-cache-20261223
+    paths:
+    - .github/workflows/qa-j5-workspace-cache.yml
+permissions:
+  contents: read
+concurrency:
+  group: lalune-j5-workspace-cache-20261223
+  cancel-in-progress: false
+env:
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: '1'
+  FLUTTER_VERSION: 3.47.5
+  RUST_VERSION: '1.100.1'
+  TOTS_REVISION: f818d3052312e6fb84917fd14c302697b611934e
+  ORG_GRADLE_PROJECT_laluneApplicationId: com.lalune.lalune.j5
+jobs:
+  build-j5:
+    name: Galaxy J5 ARMv7
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: mikhail384/LaLune1
+        ref: feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade
+        persist-credentials: false
+    - name: Check pinned source and mandatory test file
+      run: 'set -eu
+
+        [ "$(git rev-parse HEAD)" = "feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade" ]
+
+        git ls-files --error-unmatch -- Backend/Android/Tests/qa1133/verify.sh'
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+      with:
+        flutter-version: ${{ env.FLUTTER_VERSION }}
+        channel: stable
+        cache: true
+    - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+      with:
+        distribution: temurin
+        java-version: '17'
+    - name: Fix Flutter included-build Maven repositories
+      shell: bash
+      run: "set -euo pipefail\nFLUTTER_BIN=\"$(command -v flutter)\"\nFLUTTER_ROOT=\"$(cd \"$(dirname \"$FLUTTER_BIN\")/..\" && pwd)\"\npython .github/scripts/patch_flutter_gradle_repositories.py \\\n  --github-env \"$GITHUB_ENV\" \\\n  \"$FLUTTER_ROOT\"\
+        \ninstall -D -m 644 .github/scripts/android-maven-mirror.init.gradle \\\n  \"${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/lalune-maven-mirror.gradle\"\n"
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+    - name: Use preinstalled Android SDK
+      shell: bash
+      run: "if [ -z \"${ANDROID_HOME:-}\" ] && [ -d \"/usr/local/lib/android/sdk\" ]; then\n  echo \"ANDROID_HOME=/usr/local/lib/android/sdk\" >> \"$GITHUB_ENV\"\n  echo \"ANDROID_SDK_ROOT=/usr/local/lib/android/sdk\" >> \"$GITHUB_ENV\"\nfi\necho \"ANDROID_HOME=$ANDROID_HOME\"\
+        \necho \"ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT\"\n"
+    - name: Install Android NDK 27 (verified)
+      shell: bash
+      run: "set -euo pipefail\nSDKMANAGER=\"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager\"\nif [ ! -x \"$SDKMANAGER\" ]; then\n  echo \"::error::sdkmanager not found at $SDKMANAGER\"\n  ls -la \"$ANDROID_HOME\" || true\n  ls -la \"$ANDROID_HOME/cmdline-tools\"\
+        \ || true\n  exit 1\nfi\n# Accept licenses (non-fatal if already accepted)\nyes | \"$SDKMANAGER\" --licenses >/dev/null || true\n# Install NDK WITHOUT suppressing errors\n\"$SDKMANAGER\" \"ndk;27.0.12077973\"\nNDK_DIR=\"$ANDROID_HOME/ndk/27.0.12077973\"\
+        \nif [ ! -x \"$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang\" ]; then\n  echo \"::error::NDK 27.0.12077973 not found or incomplete at $NDK_DIR\"\n  ls -la \"$ANDROID_HOME/ndk/\" || true\n  exit 1\nfi\necho \"\
+        NDK OK: $NDK_DIR\"\necho \"ANDROID_NDK_HOME=$NDK_DIR\" >> \"$GITHUB_ENV\"\necho \"NDK_HOME=$NDK_DIR\" >> \"$GITHUB_ENV\"\n"
+    - name: Identify build tools
+      id: tools
+      shell: bash
+      run: 'tools=$(rustc -vV)
+
+        id=$(printf ''%s\n'' "$tools" | sha256sum | cut -d'' '' -f1)
+
+        echo "id=$id" >> "$GITHUB_OUTPUT"
+
+        '
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      id: csqtt_link
+      with:
+        path: Frontend/android/app/src/main/jniLibs/*/libcsqtt-link.so
+        key: stage1133-feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade-j5-android-link-ndk27.0.12077973-${{ steps.tools.outputs.id }}-${{ hashFiles('Core/csqtt-link/Cargo.*', 'Core/csqtt-link/src/**', '.github/workflows/build.yml') }}
+    - name: Build csqtt-link for Android (all ABIs)
+      if: steps.csqtt_link.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: Core/csqtt-link
+      run: "set -euo pipefail\nNDK_HOME=\"${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}\"\nTOOLCHAIN=\"$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64\"\ntest -x \"$TOOLCHAIN/bin/aarch64-linux-android24-clang\" \\\n  || { echo \"::error::clang not\
+        \ found in $TOOLCHAIN/bin\"; ls -la \"$TOOLCHAIN/bin\" || true; exit 1; }\nexport PATH=\"$TOOLCHAIN/bin:$PATH\"\n\nJNILIBS=\"$GITHUB_WORKSPACE/Frontend/android/app/src/main/jniLibs\"\n\n# ---- arm64-v8a ----\nexport CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=\"\
+        $TOOLCHAIN/bin/aarch64-linux-android24-clang\"\nexport CC_aarch64_linux_android=\"$TOOLCHAIN/bin/aarch64-linux-android24-clang\"\nexport AR_aarch64_linux_android=\"$TOOLCHAIN/bin/llvm-ar\"\ncargo build --release --target aarch64-linux-android\n\
+        mkdir -p \"$JNILIBS/arm64-v8a\"\ncp target/aarch64-linux-android/release/csqtt-link \"$JNILIBS/arm64-v8a/libcsqtt-link.so\"\n\n# ---- armeabi-v7a ----\nexport CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=\"$TOOLCHAIN/bin/armv7a-linux-androideabi24-clang\"\
+        \nexport CC_armv7_linux_androideabi=\"$TOOLCHAIN/bin/armv7a-linux-androideabi24-clang\"\nexport AR_armv7_linux_androideabi=\"$TOOLCHAIN/bin/llvm-ar\"\ncargo build --release --target armv7-linux-androideabi\nmkdir -p \"$JNILIBS/armeabi-v7a\"\ncp\
+        \ target/armv7-linux-androideabi/release/csqtt-link \"$JNILIBS/armeabi-v7a/libcsqtt-link.so\"\n\n# ---- x86_64 ----\nexport CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=\"$TOOLCHAIN/bin/x86_64-linux-android24-clang\"\nexport CC_x86_64_linux_android=\"\
+        $TOOLCHAIN/bin/x86_64-linux-android24-clang\"\nexport AR_x86_64_linux_android=\"$TOOLCHAIN/bin/llvm-ar\"\ncargo build --release --target x86_64-linux-android\nmkdir -p \"$JNILIBS/x86_64\"\ncp target/x86_64-linux-android/release/csqtt-link \"$JNILIBS/x86_64/libcsqtt-link.so\"\
+        \n\necho \"=== jniLibs after csqtt-link build ===\"\nls -la \"$JNILIBS\"/*/libcsqtt-link.so\n"
+    - name: Apply exact app-local QA adapter and staging-only opt-in
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '%s  %s\n' 65680826823c49537b4b6b5f9dc3d5cf32f8142a7cbb31244525df10a89f56b7 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch' | sha256sum -c
+        printf '%s  %s\n' a81c19c1b44aad11e6fb89c2d877e479361fa10468298ee8a6f04077c4570594 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        printf '%s  %s\n' 195a502b769b0f7c976aea675181bfc362d58c816bc44b256bbd9b9cc61550f1 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
+    - name: Apply tested local API25 physical observer correction (no network/provider policy changes)
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '%s' 'ZGlmZiAtLWdpdCBhL0Zyb250ZW5kL2FuZHJvaWQvYXBwL3NyYy9tYWluL2phdmEvY29tL2xhbHVuZS9sYWx1bmUvUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24uamF2YSBiL0Zyb250ZW5kL2FuZHJvaWQvYXBwL3NyYy9tYWluL2phdmEvY29tL2xhbHVuZS9sYWx1bmUvUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24uamF2YQotLS0gYS9Gcm9udGVuZC9hbmRyb2lkL2FwcC9zcmMvbWFpbi9qYXZhL2NvbS9sYWx1bmUvbGFsdW5lL1BoeXNpY2FsTmV0d29ya09ic2VydmF0aW9uLmphdmEKKysrIGIvRnJvbnRlbmQvYW5kcm9pZC9hcHAvc3JjL21haW4vamF2YS9jb20vbGFsdW5lL2xhbHVuZS9QaHlzaWNhbE5ldHdvcmtPYnNlcnZhdGlvbi5qYXZhCkBAIC0xOSw0ICsxOSwxNiBAQAogICAgIHB1YmxpYyBzeW5jaHJvbml6ZWQgU3RhdGUgYXZhaWxhYmxlKE9iamVjdCBpZCkgewogICAgICAgICBuZXR3b3Jrcy5wdXRJZkFic2VudChPYmplY3RzLnJlcXVpcmVOb25OdWxsKGlkKSwgRXZpZGVuY2UuUEVORElORyk7CisgICAgICAgIHJldHVybiBzdGF0ZSgpOworICAgIH0KKworICAgIC8qKgorICAgICAqIEV2aWRlbmNlIGZyb20gb25BdmFpbGFibGUgZm9yIGEgcGFzc2l2ZSByZXF1ZXN0IHdob3NlIHRyYW5zcG9ydCBzZXQgYW5kCisgICAgICogSW50ZXJuZXQvTk9UX1ZQTiBjYXBhYmlsaXRpZXMgbWF0Y2ggdGhlIGVsaWdpYmlsaXR5IHByZWRpY2F0ZSBleGFjdGx5LgorICAgICAqIEFQSSAyNSBkb2VzIG5vdCBwcm9taXNlIGEgZm9sbG93LXVwIGNhcGFiaWxpdGllcyBjYWxsYmFjay4gVGhpcyBpcworICAgICAqIGFkdmlzb3J5IHBoeXNpY2FsIHByZXNlbmNlIG9ubHk7IGl0IGlzIG5vdCBwcm9vZiBvZiB0dW5uZWwgaGVhbHRoLgorICAgICAqLworICAgIHB1YmxpYyBzeW5jaHJvbml6ZWQgU3RhdGUgYXZhaWxhYmxlTWF0Y2hpbmdSZXF1ZXN0KE9iamVjdCBpZCkgeworICAgICAgICBuZXR3b3Jrcy5wdXQoT2JqZWN0cy5yZXF1aXJlTm9uTnVsbChpZCksIEV2aWRlbmNlLkVMSUdJQkxFKTsKKyAgICAgICAgb2JzZXJ2ZWQgPSB0cnVlOwogICAgICAgICByZXR1cm4gc3RhdGUoKTsKICAgICB9CmRpZmYgLS1naXQgYS9CYWNrZW5kL0FuZHJvaWQvTGFMdW5lVnBuU2VydmljZS5rdCBiL0JhY2tlbmQvQW5kcm9pZC9MYUx1bmVWcG5TZXJ2aWNlLmt0Ci0tLSBhL0JhY2tlbmQvQW5kcm9pZC9MYUx1bmVWcG5TZXJ2aWNlLmt0CisrKyBiL0JhY2tlbmQvQW5kcm9pZC9MYUx1bmVWcG5TZXJ2aWNlLmt0CkBAIC0zMDUsNSArMzA1LDggQEAKICAgICAgICAgICAgIH0KIAotICAgICAgICAgICAgb3ZlcnJpZGUgZnVuIG9uQXZhaWxhYmxlKG5ldHdvcms6IE5ldHdvcmspID0gb2JzZXJ2ZSB7IG9ic2VydmF0aW9uLmF2YWlsYWJsZShuZXR3b3JrKSB9CisgICAgICAgICAgICBvdmVycmlkZSBmdW4gb25BdmFpbGFibGUobmV0d29yazogTmV0d29yaykgPSBvYnNlcnZlIHsKKyAgICAgICAgICAgICAgICBpZiAoYW5kcm9pZC5vcy5CdWlsZC5WRVJTSU9OLlNES19JTlQgPD0gMjUpIG9ic2VydmF0aW9uLmF2YWlsYWJsZU1hdGNoaW5nUmVxdWVzdChuZXR3b3JrKQorICAgICAgICAgICAgICAgIGVsc2Ugb2JzZXJ2YXRpb24uYXZhaWxhYmxlKG5ldHdvcmspCisgICAgICAgICAgICB9CiAKICAgICAgICAgICAgIG92ZXJyaWRlIGZ1biBvbkNhcGFiaWxpdGllc0NoYW5nZWQobmV0d29yazogTmV0d29yaywgY2FwczogTmV0d29ya0NhcGFiaWxpdGllcykgewpAQCAtMzIxLDggKzMyNCwxNSBAQAogICAgICAgICBzeW5jaHJvbml6ZWQocGh5c2ljYWxPYnNlcnZhdGlvbkxvY2spIHsgcGh5c2ljYWxDYWxsYmFjayA9IGNhbGxiYWNrIH0KICAgICAgICAgdHJ5IHsKLSAgICAgICAgICAgIHZhbCByZXF1ZXN0ID0gYW5kcm9pZC5uZXQuTmV0d29ya1JlcXVlc3QuQnVpbGRlcigpCisgICAgICAgICAgICB2YWwgcmVxdWVzdEJ1aWxkZXIgPSBhbmRyb2lkLm5ldC5OZXR3b3JrUmVxdWVzdC5CdWlsZGVyKCkKICAgICAgICAgICAgICAgICAuYWRkQ2FwYWJpbGl0eShOZXR3b3JrQ2FwYWJpbGl0aWVzLk5FVF9DQVBBQklMSVRZX0lOVEVSTkVUKQogICAgICAgICAgICAgICAgIC5hZGRDYXBhYmlsaXR5KE5ldHdvcmtDYXBhYmlsaXRpZXMuTkVUX0NBUEFCSUxJVFlfTk9UX1ZQTikKLSAgICAgICAgICAgICAgICAuYnVpbGQoKQorICAgICAgICAgICAgLy8gTGVnYWN5IGNhbGxiYWNrcyBtYXkgb21pdCBhbiBpbml0aWFsIGNhcGFiaWxpdGllcyBldmVudC4KKyAgICAgICAgICAgIC8vIFRoZSByZXF1ZXN0IGFuZCBwcmVkaWNhdGUgYWdyZWUgb24gc3VwcG9ydGVkIHBoeXNpY2FsIHRyYW5zcG9ydHMuCisgICAgICAgICAgICBpZiAoYW5kcm9pZC5vcy5CdWlsZC5WRVJTSU9OLlNES19JTlQgPD0gMjUpIHsKKyAgICAgICAgICAgICAgICByZXF1ZXN0QnVpbGRlci5hZGRUcmFuc3BvcnRUeXBlKE5ldHdvcmtDYXBhYmlsaXRpZXMuVFJBTlNQT1JUX1dJRkkpCisgICAgICAgICAgICAgICAgICAgIC5hZGRUcmFuc3BvcnRUeXBlKE5ldHdvcmtDYXBhYmlsaXRpZXMuVFJBTlNQT1JUX0NFTExVTEFSKQorICAgICAgICAgICAgICAgICAgICAuYWRkVHJhbnNwb3J0VHlwZShOZXR3b3JrQ2FwYWJpbGl0aWVzLlRSQU5TUE9SVF9FVEhFUk5FVCkKKyAgICAgICAgICAgIH0KKyAgICAgICAgICAgIHZhbCByZXF1ZXN0ID0gcmVxdWVzdEJ1aWxkZXIuYnVpbGQoKQogICAgICAgICAgICAgbWFuYWdlci5yZWdpc3Rlck5ldHdvcmtDYWxsYmFjayhyZXF1ZXN0LCBjYWxsYmFjaykKICAgICAgICAgfSBjYXRjaCAoXzogRXhjZXB0aW9uKSB7Cg==' | base64 -d > "$RUNNER_TEMP/legacy-observer.patch"
+        printf '%s  %s\n' 'c3bcdb1db50e56e57f9a8bb6aa4052883c5242f3af20c1961aa5fd3736e2a304' "$RUNNER_TEMP/legacy-observer.patch" | sha256sum -c
+        git apply --check "$RUNNER_TEMP/legacy-observer.patch"
+        git apply "$RUNNER_TEMP/legacy-observer.patch"
+        printf '%s' 'cGFja2FnZSBjb20ubGFsdW5lLmxhbHVuZTsKcHVibGljIGZpbmFsIGNsYXNzIExlZ2FjeU9ic2VydmF0aW9uVGVzdCB7CiBwcml2YXRlIHN0YXRpYyBpbnQgbjsKIHByaXZhdGUgc3RhdGljIHZvaWQgZXEoUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24uU3RhdGUgYSwgUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24uU3RhdGUgYil7IG4rKzsgaWYoYSE9Yil0aHJvdyBuZXcgQXNzZXJ0aW9uRXJyb3IoYSsiICE9ICIrYik7fQogcHVibGljIHN0YXRpYyB2b2lkIG1haW4oU3RyaW5nW10gYXJncykgewogIGZpbmFsIHZhciBVPVBoeXNpY2FsTmV0d29ya09ic2VydmF0aW9uLlN0YXRlLlVOS05PV047CiAgZmluYWwgdmFyIEE9UGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24uU3RhdGUuQUJTRU5UOwogIGZpbmFsIHZhciBQPVBoeXNpY2FsTmV0d29ya09ic2VydmF0aW9uLlN0YXRlLlBSRVNFTlQ7CiAgdmFyIG9sZD1uZXcgUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24oKTsKICBlcShvbGQuc3RhdGUoKSxVKTtlcShvbGQuYXZhaWxhYmxlKCJ3aWZpIiksVSk7ZXEob2xkLmxvc3QoIndpZmkiKSxVKTsKICB2YXIgdj1uZXcgUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24oKTsKICBlcSh2LnN0YXRlKCksVSk7ZXEodi5hdmFpbGFibGVNYXRjaGluZ1JlcXVlc3QoIndpZmkiKSxQKTsKICBlcSh2Lmxvc3QoIndpZmkiKSxBKTtlcSh2LmNhcGFiaWxpdGllcygid2lmaSIsdHJ1ZSksQSk7CiAgZXEodi5hdmFpbGFibGVNYXRjaGluZ1JlcXVlc3QoIndpZmkyIiksUCk7ZXEodi5hdmFpbGFibGVNYXRjaGluZ1JlcXVlc3QoImNlbGwiKSxQKTsKICBlcSh2Lmxvc3QoIndpZmkyIiksUCk7ZXEodi5sb3N0KCJjZWxsIiksQSk7CiAgZXEodi5hdmFpbGFibGVNYXRjaGluZ1JlcXVlc3QoIndpZmkzIiksUCk7ZXEodi5jYXBhYmlsaXRpZXMoIndpZmkzIixmYWxzZSksQSk7CiAgZXEodi5sb3N0KCJ3aWZpMyIpLEEpO2VxKHYuYXZhaWxhYmxlTWF0Y2hpbmdSZXF1ZXN0KCJ3aWZpNCIpLFApOwogIGZvcihpbnQgaj0wO2o8MTAwMDtqKyspewogICB2YXIgbz1uZXcgUGh5c2ljYWxOZXR3b3JrT2JzZXJ2YXRpb24oKTtlcShvLmF2YWlsYWJsZU1hdGNoaW5nUmVxdWVzdCgibiIraiksUCk7CiAgIGVxKG8uYXZhaWxhYmxlTWF0Y2hpbmdSZXF1ZXN0KCJuIitqKSxQKTtlcShvLmxvc3QoIm4iK2opLEEpOwogICBlcShvLmNhcGFiaWxpdGllcygibiIraix0cnVlKSxBKTtlcShvLmF2YWlsYWJsZU1hdGNoaW5nUmVxdWVzdCgibiIraiksUCk7CiAgfQogIFN5c3RlbS5vdXQucHJpbnRsbigiUEFTUyAiK24rIiBjaGVja3MgKGxlZ2FjeSBjYWxsYmFjayBldmlkZW5jZSBvbmx5KSIpOwogfQp9' | base64 -d > "$RUNNER_TEMP/LegacyObservationTest.java"
+        mkdir -p "$RUNNER_TEMP/legacy-classes"
+        javac -d "$RUNNER_TEMP/legacy-classes" Frontend/android/app/src/main/java/com/lalune/lalune/PhysicalNetworkObservation.java "$RUNNER_TEMP/LegacyObservationTest.java"
+        java -cp "$RUNNER_TEMP/legacy-classes" com.lalune.lalune.LegacyObservationTest
+    - name: Copy Android backend
+      shell: bash
+      run: 'DST="Frontend/android/app/src/main/kotlin/com/lalune/lalune"
+
+        mkdir -p "$DST"
+
+        cp Backend/Android/*.kt "$DST/"
+
+        ls -la "$DST"
+
+        '
+    - name: Copy assets
+      shell: bash
+      run: 'rm -rf Frontend/assets
+
+        cp -r Assets Frontend/assets
+
+        '
+    - name: Resolve Android core release tags
+      id: upstream
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: 'set -euo pipefail
+
+        printf "%s\n" "csqtt-core=2026.10.23.20.54" "csqttr-core=2026.11.14.07.32" >> "$GITHUB_OUTPUT"
+
+        '
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      id: published_cores
+      with:
+        path: 'Frontend/android/app/src/main/jniLibs/*/libclient-android-*.so
+
+          Frontend/android/app/src/main/jniLibs/*/libcsqtt219.so
+
+          Frontend/android/app/src/main/jniLibs/*/libcsqttr-android-*.so
+
+          Frontend/android/app/src/main/jniLibs/*/librovs-android-*.so
+
+          '
+        key: stage1133-feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade-j5-android-published-${{ steps.upstream.outputs.csqtt-core }}-${{ steps.upstream.outputs.csqttr-core }}-${{ hashFiles('Core/RoVS/release.json', 'scripts/fetch-rovs-asset.py', '.github/workflows/build.yml')
+          }}
+    - name: Download core binaries (jniLibs)
+      if: steps.published_cores.outputs.cache-hit != 'true'
+      env:
+        CSQTT_TAG: ${{ steps.upstream.outputs.csqtt-core }}
+      shell: bash
+      run: "set -euo pipefail\nmkdir -p Frontend/android/app/src/main/jniLibs/{arm64-v8a,armeabi-v7a,x86_64}\ncurl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/arm64-v8a/libclient-android-arm64-v8a.so \\\n  https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-arm64-v8a.so\n\
+        curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/armeabi-v7a/libclient-android-armeabi-v7a.so \\\n  https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-armeabi-v7a.so\ncurl -L --fail --retry 3 -o\
+        \ Frontend/android/app/src/main/jniLibs/x86_64/libclient-android-x86_64.so \\\n  https://github.com/Endlad2/csqtt-core/releases/download/$CSQTT_TAG/libclient-android-x86_64.so\n\n# CSQTT 2.1.9: pinned release, kept under distinct names so it\n\
+        # coexists with the current core in the same APK.\ncurl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/arm64-v8a/libcsqtt219.so \\\n  https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-arm64-v8a.so\n\
+        curl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/armeabi-v7a/libcsqtt219.so \\\n  https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-armeabi-v7a.so\ncurl -L --fail --retry 3 -o Frontend/android/app/src/main/jniLibs/x86_64/libcsqtt219.so\
+        \ \\\n  https://github.com/Endlad2/csqtt-core/releases/download/2026.09.17.17.36/libclient-android-x86_64.so\n"
+    - name: Download CSQTTR core binaries (jniLibs)
+      if: steps.published_cores.outputs.cache-hit != 'true'
+      env:
+        CSQTTR_TAG: ${{ steps.upstream.outputs.csqttr-core }}
+      run: "set -euo pipefail\nbase=\"https://github.com/Endlad2/csqttr-core/releases/download/$CSQTTR_TAG\"\nfor abi in arm64-v8a armeabi-v7a x86_64; do\n  curl -fL --retry 3 \"$base/libclient-android-$abi.so\" \\\n    -o \"Frontend/android/app/src/main/jniLibs/$abi/libcsqttr-android-$abi.so\"\
+        \ndone\n"
+    - name: Download verified RoVS Android binaries
+      if: steps.published_cores.outputs.cache-hit != 'true'
+      shell: bash
+      run: "set -euo pipefail\nfor abi in arm64-v8a armeabi-v7a x86_64; do\n  python3 scripts/fetch-rovs-asset.py \"libclient-android-$abi.so\" \"Frontend/android/app/src/main/jniLibs/$abi/librovs-android-$abi.so\"\ndone\n"
+    - name: Checkout ToTS
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: Endlad2/ToTS
+        ref: ${{ env.TOTS_REVISION }}
+        path: tots-source
+        persist-credentials: false
+    - name: Apply pinned core local admission QA patch
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '%s  %s\n' e77a24b94e9e96248ddab79aaa90277957c9d934f5c8901fe1e9af07e14c9238 'Backend/Android/Tests/qa1133/tots-local-admission-QA.patch' | sha256sum -c
+        cd tots-source
+        test "$(git rev-parse HEAD)" = f818d3052312e6fb84917fd14c302697b611934e
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-QA.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-QA.patch'
+        printf '%s  %s\n' 8e373dabf2032378042096be5b9a9c8b8d70ae3d7ab718624452a00389263d93 '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch' | sha256sum -c
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-core.patch'
+        printf '%s  %s\n' ef54224e3ffd6230ed6355b07e6c9c03f07608a153b605a383cafd8de384a12c '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch' | sha256sum -c
+        git apply --check '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch'
+        git apply '../Backend/Android/Tests/qa1133/tots-local-admission-lifecycle-stage-core.patch'
+    - name: Apply exact reviewed workspace cache patch and run provider-free tests
+      shell: bash
+      working-directory: tots-source
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = f818d3052312e6fb84917fd14c302697b611934e
+        printf '%s  %s\n' 756ad3bd232ac843ad9187ed34e784fbfcd5748eeedd8727e59ee03841b38d94 Providers/workspace.rs | sha256sum -c
+        printf '%s  %s\n' 6d79572a81bac29eeb7d46f7ec4020380a1bb32563b7fce288d459facb5f0bdf Cargo.lock | sha256sum -c
+        git diff --binary > "$RUNNER_TEMP/tots-prior-qa.patch"
+        printf '%s' 'ZGlmZiAtLWdpdCBhL1Byb3ZpZGVycy93b3Jrc3BhY2UucnMgYi9Qcm92aWRlcnMvd29ya3NwYWNlLnJzCmluZGV4IDIyMjg4NTMuLjQwMzIxZDIgMTAwNjQ0Ci0tLSBhL1Byb3ZpZGVycy93b3Jrc3BhY2UucnMKKysrIGIvUHJvdmlkZXJzL3dvcmtzcGFjZS5ycwpAQCAtNywxMyArNywxNSBAQCB1c2UgY3JhdGU6OnByb3ZpZGVyczo6e1Byb3ZpZGVyLCBQcm92aWRlckJvb3RzdHJhcH07CiB1c2UgY3JhdGU6OnRyYW5zcG9ydDo6dHVybjo6VHVybkNyZWRlbnRpYWxzOwogdXNlIGNyYXRlOjp7RXJyb3IsIFJlc3VsdH07CiB1c2UgYXN5bmNfdHJhaXQ6OmFzeW5jX3RyYWl0OwordXNlIHBhcmtpbmdfbG90OjpNdXRleDsKIHVzZSByZXF3ZXN0OjpDbGllbnQ7CiB1c2Ugc2VyZGVfanNvbjo6e2pzb24sIFZhbHVlfTsKIHVzZSBzdGQ6OnsKICAgICBjb2xsZWN0aW9uczo6SGFzaE1hcCwKKyAgICBmdXR1cmU6OkZ1dHVyZSwKICAgICB0aW1lOjp7RHVyYXRpb24sIEluc3RhbnQsIFN5c3RlbVRpbWUsIFVOSVhfRVBPQ0h9LAogfTsKLXVzZSB0b2tpbzo6c3luYzo6TXV0ZXg7Cit1c2UgdG9raW86OnN5bmM6Ok11dGV4IGFzIEFzeW5jTXV0ZXg7CiB1c2UgdXVpZDo6VXVpZDsKIAogY29uc3QgV09SS1NQQUNFX0FQSTogJnN0ciA9ICJodHRwczovL3UubXl0ZWFtLnZtYWlscnUubmV0L2FwaS92MTQ5IjsKQEAgLTI5LDcgKzMxLDEwIEBAIHB1YiBzdHJ1Y3QgV29ya3NwYWNlUHJvdmlkZXI7CiAKICNbZGVyaXZlKERlZmF1bHQpXQogcHViIHN0cnVjdCBXb3Jrc3BhY2VQb29sIHsKKyAgICAvLyBLZWVwIGNhY2hlIG9wZXJhdGlvbnMgc3luY2hyb25vdXMgYW5kIHNob3J0OyBuZXZlciBob2xkIHRoaXMgZ3VhcmQgb3ZlciBJL08uCiAgICAgY29ob3J0czogTXV0ZXg8SGFzaE1hcDx1c2l6ZSwgQ2FjaGVkPj4sCisgICAgLy8gUHJlc2VydmUgdGhlIHNpbmdsZSBzZXJpYWxpemVkIGJvb3RzdHJhcCBhY3Jvc3MgYWxsIGNvaG9ydHMuCisgICAgYm9vdHN0cmFwX2dhdGU6IEFzeW5jTXV0ZXg8KCk+LAogfQogCiBzdHJ1Y3QgQ2FjaGVkIHsKQEAgLTM5LDE5ICs0NCw0MiBAQCBzdHJ1Y3QgQ2FjaGVkIHsKIAogaW1wbCBXb3Jrc3BhY2VQb29sIHsKICAgICBwdWIgYXN5bmMgZm4gYWNxdWlyZSgmc2VsZiwgd29ya2VyOiB1c2l6ZSkgLT4gUmVzdWx0PFByb3ZpZGVyQm9vdHN0cmFwPiB7CisgICAgICAgIHNlbGYuYWNxdWlyZV93aXRoKHdvcmtlciwgfHwgYXN5bmMgeyBXb3Jrc3BhY2VQcm92aWRlci5ib290c3RyYXAoJlZhbHVlOjpOdWxsKS5hd2FpdCB9KQorICAgICAgICAgICAgLmF3YWl0CisgICAgfQorCisgICAgZm4gY2FjaGVkX2Fzc2lnbm1lbnQoJnNlbGYsIGNvaG9ydDogdXNpemUpIC0+IE9wdGlvbjxSZXN1bHQ8UHJvdmlkZXJCb290c3RyYXA+PiB7CisgICAgICAgIGxldCBjb2hvcnRzID0gc2VsZi5jb2hvcnRzLmxvY2soKTsKKyAgICAgICAgY29ob3J0cworICAgICAgICAgICAgLmdldCgmY29ob3J0KQorICAgICAgICAgICAgLmZpbHRlcih8ZW50cnl8IEluc3RhbnQ6Om5vdygpIDwgZW50cnkuZXhwaXJlc19hdCkKKyAgICAgICAgICAgIC5tYXAofGVudHJ5fCBlbnRyeS5hc3NpZ25tZW50LmNsb25lKCkubWFwX2VycihFcnJvcjo6UHJvdmlkZXIpKQorICAgIH0KKworICAgIGFzeW5jIGZuIGFjcXVpcmVfd2l0aDxGLCBGdXQ+KCZzZWxmLCB3b3JrZXI6IHVzaXplLCBib290c3RyYXA6IEYpIC0+IFJlc3VsdDxQcm92aWRlckJvb3RzdHJhcD4KKyAgICB3aGVyZQorICAgICAgICBGOiBGbk9uY2UoKSAtPiBGdXQsCisgICAgICAgIEZ1dDogRnV0dXJlPE91dHB1dCA9IFJlc3VsdDxQcm92aWRlckJvb3RzdHJhcD4+LAorICAgIHsKICAgICAgICAgbGV0IGNvaG9ydCA9IHdvcmtlciAvIFdPUktFUlNfUEVSX0NSRURFTlRJQUw7Ci0gICAgICAgIGxldCBtdXQgY29ob3J0cyA9IHNlbGYuY29ob3J0cy5sb2NrKCkuYXdhaXQ7Ci0gICAgICAgIGlmIGxldCBTb21lKGVudHJ5KSA9IGNvaG9ydHMuZ2V0KCZjb2hvcnQpIHsKLSAgICAgICAgICAgIGlmIEluc3RhbnQ6Om5vdygpIDwgZW50cnkuZXhwaXJlc19hdCB7Ci0gICAgICAgICAgICAgICAgcmV0dXJuIGVudHJ5LmFzc2lnbm1lbnQuY2xvbmUoKS5tYXBfZXJyKEVycm9yOjpQcm92aWRlcik7Ci0gICAgICAgICAgICB9CisgICAgICAgIGlmIGxldCBTb21lKGFzc2lnbm1lbnQpID0gc2VsZi5jYWNoZWRfYXNzaWdubWVudChjb2hvcnQpIHsKKyAgICAgICAgICAgIHJldHVybiBhc3NpZ25tZW50OworICAgICAgICB9CisKKyAgICAgICAgbGV0IF9ib290c3RyYXBfZ3VhcmQgPSBzZWxmLmJvb3RzdHJhcF9nYXRlLmxvY2soKS5hd2FpdDsKKyAgICAgICAgLy8gQW5vdGhlciB3b3JrZXIgbWF5IGhhdmUgY29tcGxldGVkIHRoaXMgY29ob3J0IHdoaWxlIHdlIHdhaXRlZC4KKyAgICAgICAgaWYgbGV0IFNvbWUoYXNzaWdubWVudCkgPSBzZWxmLmNhY2hlZF9hc3NpZ25tZW50KGNvaG9ydCkgeworICAgICAgICAgICAgcmV0dXJuIGFzc2lnbm1lbnQ7CiAgICAgICAgIH0KLSAgICAgICAgbGV0IGFzc2lnbm1lbnQgPSBXb3Jrc3BhY2VQcm92aWRlci5ib290c3RyYXAoJlZhbHVlOjpOdWxsKS5hd2FpdDsKKyAgICAgICAgbGV0IGFzc2lnbm1lbnQgPSBib290c3RyYXAoKS5hd2FpdDsKICAgICAgICAgbGV0IChjYWNoZWQsIHR0bCkgPSBtYXRjaCAmYXNzaWdubWVudCB7CiAgICAgICAgICAgICBPayhib290c3RyYXApID0+IChPayhib290c3RyYXAuY2xvbmUoKSksIENSRURFTlRJQUxfVFRMKSwKICAgICAgICAgICAgIEVycihlcnJvcikgPT4gKEVycihlcnJvci50b19zdHJpbmcoKSksIFJFVFJZX0RFTEFZKSwKICAgICAgICAgfTsKLSAgICAgICAgY29ob3J0cy5pbnNlcnQoCisgICAgICAgIC8vIE5vIGF3YWl0IGJldHdlZW4gcmVjZWl2aW5nIHRoZSByZXN1bHQgYW5kIHB1YmxpY2F0aW9uLiBEcm9wcGluZyB0aGUKKyAgICAgICAgLy8gYm9vdHN0cmFwIGZ1dHVyZSBjYW5ub3QgaW50cm9kdWNlIGEgbmV3IHBvc3QtY29tcGxldGlvbiBjYW5jZWxsYXRpb24KKyAgICAgICAgLy8gd2luZG93IGluIHdoaWNoIGFub3RoZXIgd2FpdGVyIHN0YXJ0cyBhbiB1bm5lY2Vzc2FyeSBib290c3RyYXAuCisgICAgICAgIHNlbGYuY29ob3J0cy5sb2NrKCkuaW5zZXJ0KAogICAgICAgICAgICAgY29ob3J0LAogICAgICAgICAgICAgQ2FjaGVkIHsKICAgICAgICAgICAgICAgICBhc3NpZ25tZW50OiBjYWNoZWQsCkBAIC00MzAsNiArNDU4LDE4MCBAQCBmbiBwcm92aWRlcl9lcnJvcihkZXRhaWw6ICZzdHIpIC0+IEVycm9yIHsKIG1vZCB0ZXN0cyB7CiAgICAgdXNlIHN1cGVyOjoqOwogCisgICAgdXNlIHN0ZDo6c3luYzo6eworICAgICAgICBhdG9taWM6OntBdG9taWNVc2l6ZSwgT3JkZXJpbmd9LAorICAgICAgICBBcmMsCisgICAgfTsKKyAgICB1c2UgdG9raW86OntzeW5jOjpvbmVzaG90LCB0YXNrOjpKb2luU2V0LCB0aW1lOjp0aW1lb3V0fTsKKworICAgIGNvbnN0IFRFU1RfVElNRU9VVDogRHVyYXRpb24gPSBEdXJhdGlvbjo6ZnJvbV9zZWNzKDIpOworCisgICAgZm4gbW9ja19hc3NpZ25tZW50KHRhZzogdXNpemUpIC0+IFByb3ZpZGVyQm9vdHN0cmFwIHsKKyAgICAgICAgUHJvdmlkZXJCb290c3RyYXAgeworICAgICAgICAgICAgc2lnbmFsbGluZzoganNvbiEoeyJzeW50aGV0aWNfdGFnIjogdGFnfSksCisgICAgICAgICAgICB3b3JrZXJzX3Blcl9jcmVkZW50aWFsOiBXT1JLRVJTX1BFUl9DUkVERU5USUFMLAorICAgICAgICAgICAgLi5Qcm92aWRlckJvb3RzdHJhcDo6ZGVmYXVsdCgpCisgICAgICAgIH0KKyAgICB9CisKKyAgICBmbiB0YWcoYm9vdHN0cmFwOiAmUHJvdmlkZXJCb290c3RyYXApIC0+IHVzaXplIHsKKyAgICAgICAgYm9vdHN0cmFwLnNpZ25hbGxpbmdbInN5bnRoZXRpY190YWciXS5hc191NjQoKS51bndyYXAoKSBhcyB1c2l6ZQorICAgIH0KKworICAgICNbdG9raW86OnRlc3RdCisgICAgYXN5bmMgZm4gY2FjaGVkX2hpdHNfYW5kX2Vycm9yc19kb19ub3Rfd2FpdF9mb3JfYW5vdGhlcl9ib290c3RyYXAoKSB7CisgICAgICAgIGxldCBwb29sID0gQXJjOjpuZXcoV29ya3NwYWNlUG9vbDo6ZGVmYXVsdCgpKTsKKyAgICAgICAgbGV0IGNhbGxzID0gQXJjOjpuZXcoQXRvbWljVXNpemU6Om5ldygwKSk7CisgICAgICAgIGxldCBhc3NpZ25lZCA9IHBvb2wuYWNxdWlyZV93aXRoKDAsIHx8IGFzeW5jIHsKKyAgICAgICAgICAgIGNhbGxzLmZldGNoX2FkZCgxLCBPcmRlcmluZzo6U2VxQ3N0KTsKKyAgICAgICAgICAgIE9rKG1vY2tfYXNzaWdubWVudCgxMSkpCisgICAgICAgIH0pLmF3YWl0LnVud3JhcCgpOworICAgICAgICBhc3NlcnRfZXEhKHRhZygmYXNzaWduZWQpLCAxMSk7CisgICAgICAgIGFzc2VydCEocG9vbC5hY3F1aXJlX3dpdGgoMjAsIHx8IGFzeW5jIHsKKyAgICAgICAgICAgIGNhbGxzLmZldGNoX2FkZCgxLCBPcmRlcmluZzo6U2VxQ3N0KTsKKyAgICAgICAgICAgIEVycihwcm92aWRlcl9lcnJvcigic3ludGhldGljIGZhaWx1cmUiKSkKKyAgICAgICAgfSkuYXdhaXQuaXNfZXJyKCkpOworCisgICAgICAgIGxldCAoZW50ZXJlZF90eCwgZW50ZXJlZF9yeCkgPSBvbmVzaG90OjpjaGFubmVsKCk7CisgICAgICAgIGxldCAocmVsZWFzZV90eCwgcmVsZWFzZV9yeCkgPSBvbmVzaG90OjpjaGFubmVsKCk7CisgICAgICAgIGxldCB0YXNrID0geworICAgICAgICAgICAgbGV0IHBvb2wgPSBwb29sLmNsb25lKCk7CisgICAgICAgICAgICBsZXQgY2FsbHMgPSBjYWxscy5jbG9uZSgpOworICAgICAgICAgICAgdG9raW86OnNwYXduKGFzeW5jIG1vdmUgeworICAgICAgICAgICAgICAgIHBvb2wuYWNxdWlyZV93aXRoKDQwLCB8fCBhc3luYyBtb3ZlIHsKKyAgICAgICAgICAgICAgICAgICAgY2FsbHMuZmV0Y2hfYWRkKDEsIE9yZGVyaW5nOjpTZXFDc3QpOworICAgICAgICAgICAgICAgICAgICBlbnRlcmVkX3R4LnNlbmQoKCkpLnVud3JhcCgpOworICAgICAgICAgICAgICAgICAgICByZWxlYXNlX3J4LmF3YWl0LnVud3JhcCgpOworICAgICAgICAgICAgICAgICAgICBPayhtb2NrX2Fzc2lnbm1lbnQoMzMpKQorICAgICAgICAgICAgICAgIH0pLmF3YWl0CisgICAgICAgICAgICB9KQorICAgICAgICB9OworICAgICAgICB0aW1lb3V0KFRFU1RfVElNRU9VVCwgZW50ZXJlZF9yeCkuYXdhaXQudW53cmFwKCkudW53cmFwKCk7CisgICAgICAgIC8vIEJvdGggZXhpc3RpbmcgY2FjaGUgZW50cmllcyBtdXN0IHJlc29sdmUgd2hpbGUgdGhlIGNvbGQgYm9vdHN0cmFwIGlzCisgICAgICAgIC8vIGRlbGliZXJhdGVseSBibG9ja2VkIChubyB3YWxsLXRpbWUgbWljcm9iZW5jaG1hcmsgYXNzdW1wdGlvbnMpLgorICAgICAgICBsZXQgaGl0ID0gdGltZW91dChURVNUX1RJTUVPVVQsIHBvb2wuYWNxdWlyZV93aXRoKDE5LCB8fCBhc3luYyB7CisgICAgICAgICAgICBwYW5pYyEoImEgdmFsaWQgY29ob3J0IGNhY2hlIGhpdCBtdXN0IG5vdCBib290c3RyYXAiKTsKKyAgICAgICAgfSkpLmF3YWl0LnVud3JhcCgpLnVud3JhcCgpOworICAgICAgICBhc3NlcnRfZXEhKHRhZygmaGl0KSwgMTEpOworICAgICAgICBhc3NlcnQhKHRpbWVvdXQoVEVTVF9USU1FT1VULCBwb29sLmFjcXVpcmVfd2l0aCgzOSwgfHwgYXN5bmMgeworICAgICAgICAgICAgcGFuaWMhKCJhIHZhbGlkIGNhY2hlZCBlcnJvciBtdXN0IG5vdCBib290c3RyYXAiKTsKKyAgICAgICAgfSkpLmF3YWl0LnVud3JhcCgpLmlzX2VycigpKTsKKyAgICAgICAgYXNzZXJ0X2VxIShjYWxscy5sb2FkKE9yZGVyaW5nOjpTZXFDc3QpLCAzKTsKKyAgICAgICAgLy8gQW4gdW5yZWxhdGVkIGdlbnVpbmUgbWlzcyBtdXN0IHJlbWFpbiBzZXJpYWxpemVkLgorICAgICAgICBhc3NlcnQhKHRpbWVvdXQoRHVyYXRpb246OmZyb21fbWlsbGlzKDEwKSwgcG9vbC5hY3F1aXJlX3dpdGgoNjAsIHx8IGFzeW5jIHsKKyAgICAgICAgICAgIHBhbmljISgiY29sZCBib290c3RyYXBzIG11c3Qgbm90IG92ZXJsYXAiKTsKKyAgICAgICAgfSkpLmF3YWl0LmlzX2VycigpKTsKKyAgICAgICAgcmVsZWFzZV90eC5zZW5kKCgpKS51bndyYXAoKTsKKyAgICAgICAgYXNzZXJ0X2VxISh0YWcoJnRpbWVvdXQoVEVTVF9USU1FT1VULCB0YXNrKS5hd2FpdC51bndyYXAoKS51bndyYXAoKS51bndyYXAoKSksIDMzKTsKKyAgICAgICAgYXNzZXJ0X2VxIShjYWxscy5sb2FkKE9yZGVyaW5nOjpTZXFDc3QpLCAzKTsKKyAgICB9CisKKyAgICAjW3Rva2lvOjp0ZXN0XQorICAgIGFzeW5jIGZuIHNhbWVfY29ob3J0X2hhc19vbmVfYm9vdHN0cmFwX2FuZF9kaWZmZXJlbnRfY29ob3J0c19zdGF5X3NlcmlhbGl6ZWQoKSB7CisgICAgICAgIGxldCBwb29sID0gQXJjOjpuZXcoV29ya3NwYWNlUG9vbDo6ZGVmYXVsdCgpKTsKKyAgICAgICAgbGV0IGNhbGxzID0gQXJjOjpuZXcoQXRvbWljVXNpemU6Om5ldygwKSk7CisgICAgICAgIGxldCBhY3RpdmUgPSBBcmM6Om5ldyhBdG9taWNVc2l6ZTo6bmV3KDApKTsKKyAgICAgICAgbGV0IG11dCB0YXNrcyA9IEpvaW5TZXQ6Om5ldygpOworICAgICAgICAvLyBBbGwgMTAwIGZha2UgcmVxdWVzdHMgcmVwcmVzZW50IGV4aXN0aW5nIHdvcmtlcnM7IG5vIHJlYWwgc29ja2V0cy4KKyAgICAgICAgZm9yIHdvcmtlciBpbiAwLi4xMDAgeworICAgICAgICAgICAgbGV0IHBvb2wgPSBwb29sLmNsb25lKCk7CisgICAgICAgICAgICBsZXQgY2FsbHMgPSBjYWxscy5jbG9uZSgpOworICAgICAgICAgICAgbGV0IGFjdGl2ZSA9IGFjdGl2ZS5jbG9uZSgpOworICAgICAgICAgICAgdGFza3Muc3Bhd24oYXN5bmMgbW92ZSB7CisgICAgICAgICAgICAgICAgbGV0IGMgPSB3b3JrZXIgLyBXT1JLRVJTX1BFUl9DUkVERU5USUFMOworICAgICAgICAgICAgICAgIGxldCBhc3NpZ25tZW50ID0gcG9vbC5hY3F1aXJlX3dpdGgod29ya2VyLCB8fCBhc3luYyB7CisgICAgICAgICAgICAgICAgICAgIGNhbGxzLmZldGNoX2FkZCgxLCBPcmRlcmluZzo6U2VxQ3N0KTsKKyAgICAgICAgICAgICAgICAgICAgYXNzZXJ0X2VxIShhY3RpdmUuZmV0Y2hfYWRkKDEsIE9yZGVyaW5nOjpTZXFDc3QpLCAwKTsKKyAgICAgICAgICAgICAgICAgICAgdG9raW86OnRhc2s6OnlpZWxkX25vdygpLmF3YWl0OworICAgICAgICAgICAgICAgICAgICBhc3NlcnRfZXEhKGFjdGl2ZS5mZXRjaF9zdWIoMSwgT3JkZXJpbmc6OlNlcUNzdCksIDEpOworICAgICAgICAgICAgICAgICAgICBPayhtb2NrX2Fzc2lnbm1lbnQoYykpCisgICAgICAgICAgICAgICAgfSkuYXdhaXQudW53cmFwKCk7CisgICAgICAgICAgICAgICAgYXNzZXJ0X2VxISh0YWcoJmFzc2lnbm1lbnQpLCBjKTsKKyAgICAgICAgICAgICAgICBhc3NlcnRfZXEhKGFzc2lnbm1lbnQud29ya2Vyc19wZXJfY3JlZGVudGlhbCwgMjApOworICAgICAgICAgICAgfSk7CisgICAgICAgIH0KKyAgICAgICAgdGltZW91dChURVNUX1RJTUVPVVQsIGFzeW5jIHsKKyAgICAgICAgICAgIHdoaWxlIGxldCBTb21lKGpvaW5lZCkgPSB0YXNrcy5qb2luX25leHQoKS5hd2FpdCB7CisgICAgICAgICAgICAgICAgam9pbmVkLnVud3JhcCgpOworICAgICAgICAgICAgfQorICAgICAgICB9KS5hd2FpdC51bndyYXAoKTsKKyAgICAgICAgYXNzZXJ0X2VxIShjYWxscy5sb2FkKE9yZGVyaW5nOjpTZXFDc3QpLCA1KTsKKyAgICAgICAgYXNzZXJ0X2VxIShhY3RpdmUubG9hZChPcmRlcmluZzo6U2VxQ3N0KSwgMCk7CisgICAgICAgIGFzc2VydF9lcSEocG9vbC5jb2hvcnRzLmxvY2soKS5sZW4oKSwgNSk7CisgICAgfQorCisgICAgI1t0b2tpbzo6dGVzdF0KKyAgICBhc3luYyBmbiBleHBpcnlfYW5kX3JldHJ5X2NhY2hlX3ByZXNlcnZlX29yaWdpbmFsX3R0bHMoKSB7CisgICAgICAgIGxldCBwb29sID0gV29ya3NwYWNlUG9vbDo6ZGVmYXVsdCgpOworICAgICAgICBsZXQgY2FsbHMgPSBBdG9taWNVc2l6ZTo6bmV3KDApOworICAgICAgICBhc3NlcnRfZXEhKENSRURFTlRJQUxfVFRMLCBEdXJhdGlvbjo6ZnJvbV9zZWNzKDM2MCkpOworICAgICAgICBhc3NlcnRfZXEhKFJFVFJZX0RFTEFZLCBEdXJhdGlvbjo6ZnJvbV9zZWNzKDUpKTsKKyAgICAgICAgbGV0IHN0YXJ0ZWQgPSBJbnN0YW50Ojpub3coKTsKKyAgICAgICAgbGV0IG9sZCA9IHBvb2wuYWNxdWlyZV93aXRoKDAsIHx8IGFzeW5jIHsKKyAgICAgICAgICAgIGNhbGxzLmZldGNoX2FkZCgxLCBPcmRlcmluZzo6U2VxQ3N0KTsKKyAgICAgICAgICAgIE9rKG1vY2tfYXNzaWdubWVudCgxKSkKKyAgICAgICAgfSkuYXdhaXQudW53cmFwKCk7CisgICAgICAgIGxldCB0dGwgPSBwb29sLmNvaG9ydHMubG9jaygpLmdldCgmMCkudW53cmFwKCkuZXhwaXJlc19hdDsKKyAgICAgICAgYXNzZXJ0ISh0dGwgPj0gc3RhcnRlZCArIENSRURFTlRJQUxfVFRMKTsKKyAgICAgICAgYXNzZXJ0ISh0dGwgPD0gSW5zdGFudDo6bm93KCkgKyBDUkVERU5USUFMX1RUTCk7CisgICAgICAgIGFzc2VydF9lcSEodGFnKCZvbGQpLCAxKTsKKyAgICAgICAgcG9vbC5jb2hvcnRzLmxvY2soKS5nZXRfbXV0KCYwKS51bndyYXAoKS5leHBpcmVzX2F0ID0gSW5zdGFudDo6bm93KCk7CisgICAgICAgIGFzc2VydCEocG9vbC5hY3F1aXJlX3dpdGgoMTksIHx8IGFzeW5jIHsKKyAgICAgICAgICAgIGNhbGxzLmZldGNoX2FkZCgxLCBPcmRlcmluZzo6U2VxQ3N0KTsKKyAgICAgICAgICAgIEVycihwcm92aWRlcl9lcnJvcigic3ludGhldGljIGZhaWx1cmUiKSkKKyAgICAgICAgfSkuYXdhaXQuaXNfZXJyKCkpOworICAgICAgICBsZXQgZmFpbHVyZV9leHBpcmVzID0gcG9vbC5jb2hvcnRzLmxvY2soKS5nZXQoJjApLnVud3JhcCgpLmV4cGlyZXNfYXQ7CisgICAgICAgIGFzc2VydCEoZmFpbHVyZV9leHBpcmVzID4gSW5zdGFudDo6bm93KCkpOworICAgICAgICBhc3NlcnQhKGZhaWx1cmVfZXhwaXJlcyA8PSBJbnN0YW50Ojpub3coKSArIFJFVFJZX0RFTEFZKTsKKyAgICAgICAgYXNzZXJ0IShwb29sLmFjcXVpcmVfd2l0aCgwLCB8fCBhc3luYyB7CisgICAgICAgICAgICBwYW5pYyEoImVycm9yIFRUTCBtdXN0IGJlIG9ic2VydmVkIik7CisgICAgICAgIH0pLmF3YWl0LmlzX2VycigpKTsKKyAgICAgICAgcG9vbC5jb2hvcnRzLmxvY2soKS5nZXRfbXV0KCYwKS51bndyYXAoKS5leHBpcmVzX2F0ID0gSW5zdGFudDo6bm93KCk7CisgICAgICAgIGxldCBuZXcgPSBwb29sLmFjcXVpcmVfd2l0aCgwLCB8fCBhc3luYyB7CisgICAgICAgICAgICBjYWxscy5mZXRjaF9hZGQoMSwgT3JkZXJpbmc6OlNlcUNzdCk7CisgICAgICAgICAgICBPayhtb2NrX2Fzc2lnbm1lbnQoMykpCisgICAgICAgIH0pLmF3YWl0LnVud3JhcCgpOworICAgICAgICBhc3NlcnRfZXEhKHRhZygmbmV3KSwgMyk7CisgICAgICAgIGFzc2VydF9lcSEoY2FsbHMubG9hZChPcmRlcmluZzo6U2VxQ3N0KSwgMyk7CisgICAgfQorCisgICAgI1t0b2tpbzo6dGVzdF0KKyAgICBhc3luYyBmbiBjYW5jZWxsYXRpb25fcmVsZWFzZXNfc2VyaWFsX2dhdGVfd2l0aG91dF9wdWJsaXNoaW5nX2FfcGFydGlhbF9yZXN1bHQoKSB7CisgICAgICAgIGxldCBwb29sID0gQXJjOjpuZXcoV29ya3NwYWNlUG9vbDo6ZGVmYXVsdCgpKTsKKyAgICAgICAgbGV0IGNhbGxzID0gQXJjOjpuZXcoQXRvbWljVXNpemU6Om5ldygwKSk7CisgICAgICAgIGxldCAoZW50ZXJlZF90eCwgZW50ZXJlZF9yeCkgPSBvbmVzaG90OjpjaGFubmVsKCk7CisgICAgICAgIGxldCB0YXNrID0geworICAgICAgICAgICAgbGV0IHBvb2wgPSBwb29sLmNsb25lKCk7CisgICAgICAgICAgICBsZXQgY2FsbHMgPSBjYWxscy5jbG9uZSgpOworICAgICAgICAgICAgdG9raW86OnNwYXduKGFzeW5jIG1vdmUgeworICAgICAgICAgICAgICAgIHBvb2wuYWNxdWlyZV93aXRoKDAsIHx8IGFzeW5jIG1vdmUgeworICAgICAgICAgICAgICAgICAgICBjYWxscy5mZXRjaF9hZGQoMSwgT3JkZXJpbmc6OlNlcUNzdCk7CisgICAgICAgICAgICAgICAgICAgIGVudGVyZWRfdHguc2VuZCgoKSkudW53cmFwKCk7CisgICAgICAgICAgICAgICAgICAgIHN0ZDo6ZnV0dXJlOjpwZW5kaW5nOjo8UmVzdWx0PFByb3ZpZGVyQm9vdHN0cmFwPj4oKS5hd2FpdAorICAgICAgICAgICAgICAgIH0pLmF3YWl0CisgICAgICAgICAgICB9KQorICAgICAgICB9OworICAgICAgICB0aW1lb3V0KFRFU1RfVElNRU9VVCwgZW50ZXJlZF9yeCkuYXdhaXQudW53cmFwKCkudW53cmFwKCk7CisgICAgICAgIC8vIENhbmNlbCBhIHdhaXRpbmcgbWlzczogaXQgbXVzdCBuZXZlciBpbnZva2UgaXRzIGJvb3RzdHJhcCBjbG9zdXJlLgorICAgICAgICBhc3NlcnQhKHRpbWVvdXQoRHVyYXRpb246OmZyb21fbWlsbGlzKDEwKSwgcG9vbC5hY3F1aXJlX3dpdGgoMjAsIHx8IGFzeW5jIHsKKyAgICAgICAgICAgIHBhbmljISgiY2FuY2VsbGVkIHdhaXRpbmcgbWlzcyBtdXN0IG5vdCBib290c3RyYXAiKTsKKyAgICAgICAgfSkpLmF3YWl0LmlzX2VycigpKTsKKyAgICAgICAgdGFzay5hYm9ydCgpOworICAgICAgICBhc3NlcnQhKHRhc2suYXdhaXQudW53cmFwX2VycigpLmlzX2NhbmNlbGxlZCgpKTsKKyAgICAgICAgYXNzZXJ0IShwb29sLmNvaG9ydHMubG9jaygpLmlzX2VtcHR5KCkpOworICAgICAgICBsZXQgbmV4dCA9IHRpbWVvdXQoVEVTVF9USU1FT1VULCBwb29sLmFjcXVpcmVfd2l0aCgwLCB8fCBhc3luYyB7CisgICAgICAgICAgICBjYWxscy5mZXRjaF9hZGQoMSwgT3JkZXJpbmc6OlNlcUNzdCk7CisgICAgICAgICAgICBPayhtb2NrX2Fzc2lnbm1lbnQoOSkpCisgICAgICAgIH0pKS5hd2FpdC51bndyYXAoKS51bndyYXAoKTsKKyAgICAgICAgYXNzZXJ0X2VxISh0YWcoJm5leHQpLCA5KTsKKyAgICAgICAgYXNzZXJ0X2VxIShjYWxscy5sb2FkKE9yZGVyaW5nOjpTZXFDc3QpLCAyKTsKKyAgICAgICAgbGV0IGhpdCA9IHBvb2wuYWNxdWlyZV93aXRoKDE5LCB8fCBhc3luYyB7CisgICAgICAgICAgICBwYW5pYyEoImNvbXBsZXRlZCBib290c3RyYXAgbXVzdCBzeW5jaHJvbm91c2x5IHB1Ymxpc2ggYmVmb3JlIHJlbGVhc2luZyBnYXRlIik7CisgICAgICAgIH0pLmF3YWl0LnVud3JhcCgpOworICAgICAgICBhc3NlcnRfZXEhKHRhZygmaGl0KSwgOSk7CisgICAgICAgIGFzc2VydF9lcSEoY2FsbHMubG9hZChPcmRlcmluZzo6U2VxQ3N0KSwgMik7CisgICAgfQorCiAgICAgI1t0ZXN0XQogICAgIGZuIGV4dHJhY3RzX3R1cm5fYXNzaWdubWVudF9mcm9tX2Ffam9pbl9hbnN3ZXIoKSB7CiAgICAgICAgIGxldCBhbnN3ZXIgPSBqc29uISh7Cg==' | base64 -d > "$RUNNER_TEMP/workspace-cache-candidate.patch"
+        printf '%s  %s\n' '93f461592d2f08249f4eec8239f868b3363ac67d7bf2be6fee2192610a712a48' "$RUNNER_TEMP/workspace-cache-candidate.patch" | sha256sum -c
+        git apply --stat "$RUNNER_TEMP/workspace-cache-candidate.patch"
+        test "$(git apply --numstat "$RUNNER_TEMP/workspace-cache-candidate.patch" | cut -f3)" = Providers/workspace.rs
+        git apply --check "$RUNNER_TEMP/workspace-cache-candidate.patch"
+        git apply "$RUNNER_TEMP/workspace-cache-candidate.patch"
+        printf '%s  %s\n' 9ab947ed1a9577e1f5a27ccb472f6817e86f3dba7267797858c2e27c5ef03400 Providers/workspace.rs | sha256sum -c
+        git diff --binary -- . ':!Providers/workspace.rs' > "$RUNNER_TEMP/tots-prior-qa-after.patch"
+        cmp "$RUNNER_TEMP/tots-prior-qa.patch" "$RUNNER_TEMP/tots-prior-qa-after.patch"
+        git diff --check
+        cargo fetch --locked --target x86_64-unknown-linux-gnu
+        cargo check --locked --offline -p tots-core -p tots-android
+        cargo test --locked --offline -p tots-core --lib providers::workspace::tests -- --test-threads=1
+        printf '%s  %s\n' 6d79572a81bac29eeb7d46f7ec4020380a1bb32563b7fce288d459facb5f0bdf Cargo.lock | sha256sum -c
+    - name: Build and package Android ToTS core
+      shell: bash
+      run: "set -euo pipefail\nexport ANDROID_NDK_HOME=\"${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}\"\nstaging=\"$(mktemp -d)\"\ntrap 'rm -rf \"$staging\"' EXIT\nfor target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android;\
+        \ do\n  case \"$target\" in\n    aarch64-*) abi=arm64-v8a ;;\n    armv7-*) abi=armeabi-v7a ;;\n    x86_64-*) abi=x86_64 ;;\n  esac\n  bash tots-source/scripts/build-android.sh \"$target\"\n  install -D -m 755 \"tots-source/dist/android/$abi/libtots.so\"\
+        \ \\\n    \"$staging/jniLibs/$abi/libtots.so\"\ndone\ninstall -m 644 tots-source/LICENSE tots-source/NOTICE \"$staging/\"\ninstall -D -m 644 tots-source/Providers/jazz-session/LICENSE \"$staging/Providers/jazz-session/LICENSE\"\n# Ревизия ядра\
+        \ кладётся и в архив, и в assets APK: приложение\n# сравнивает их и понимает, что скачанное ядро новее встроенного.\nprintf '%s\\n' \"$TOTS_REVISION\" > \"$staging/LATEST.ToTS\"\nartifact=\"$PWD/tots-android-multiabi.zip\"\n(cd \"$staging\" &&\
+        \ zip -qr \"$artifact\" .)\n"
+    - name: Stage Android ToTS core
+      run: "set -euo pipefail\nstaging=$(mktemp -d)\ntrap 'rm -rf \"$staging\"' EXIT\nunzip -q tots-android-multiabi.zip -d \"$staging\"\nfor abi in arm64-v8a armeabi-v7a x86_64; do\n  install -D -m 755 \"$staging/jniLibs/$abi/libtots.so\" \\\n    \"Frontend/android/app/src/main/jniLibs/$abi/libtots.so\"\
+        \ndone\ninstall -m 644 \"$staging/LATEST.ToTS\" Frontend/assets/LATEST.ToTS\n"
+    - name: Verify native local admission marker in every staged core
+      shell: bash
+      run: |
+        set -euo pipefail
+        for abi in arm64-v8a armeabi-v7a x86_64; do
+          grep -aFq 'local offline admission observer initialized (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          grep -aFq 'local physical accepted record (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+          grep -aFq 'local worker lifecycle stages (QA)' "Frontend/android/app/src/main/jniLibs/$abi/libtots.so"
+        done
+    - name: Build Android Soar core
+      shell: bash
+      run: 'set -euo pipefail
+
+        ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+
+        bash scripts/build-soar-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
+        '
+    - name: Build Android Jorey core
+      shell: bash
+      run: 'set -euo pipefail
+
+        # LuaJIT''s ARMv7 code generator is a 32-bit host executable.
+
+        sudo apt-get update
+
+        sudo apt-get install -y --no-install-recommends gcc-multilib
+
+        ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.0.12077973}"
+
+        bash scripts/build-jorey-android.sh "$ndk" Frontend/android/app/src/main/jniLibs
+
+        '
+    - name: Copy Lua scripts to assets
+      shell: bash
+      run: 'mkdir -p Frontend/android/app/src/main/assets
+
+        cp Core/SmartTunnel.lua   Frontend/android/app/src/main/assets/SmartTunnel.lua
+
+        cp Core/csqtt_decode.lua  Frontend/android/app/src/main/assets/csqtt_decode.lua
+
+        '
+    - name: Install Pillow for launcher icons
+      run: python -m pip install --upgrade pip Pillow
+    - name: Generate icons (foreground + ico)
+      run: python make_icons.py
+    - name: Flutter pub get
+      working-directory: Frontend
+      run: flutter pub get
+    - name: Run local Flutter UI/status regression tests
+      working-directory: Frontend
+      run: flutter test test/panel_setup_wizard_test.dart test/vpn_status_test.dart test/vpn_label_test.dart test/seasonal_theme_test.dart test/theme_picker_dialog_test.dart test/glass_effects_test.dart test/settings_page_test.dart test/point_dialog_test.dart
+    - name: Generate launcher icons (mipmap + AppIcon)
+      working-directory: Frontend
+      run: flutter pub run flutter_launcher_icons
+    - name: Build unsigned Android APK
+      working-directory: Frontend
+      env:
+        LALUNE_CI_UNSIGNED: 'true'
+        LALUNE_RELEASE_TAG: 1.1.33
+      run: 'set -euo pipefail
+
+        defines=("--dart-define=LALUNE_RELEASE_TAG=$LALUNE_RELEASE_TAG")
+
+        defines+=("--dart-define=LALUNE_RELEASE_REPOSITORY=mikhail384/LaLune1" "--dart-define=LALUNE_PREVIEW_UPDATES=true")
+
+        rm -rf android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
+
+        flutter build apk --release --target-platform android-arm "${defines[@]}"
+
+        cp build/app/outputs/flutter-apk/app-release.apk ../android-unsigned.apk
+
+        '
+    - name: Verify unchanged ToTS lock and exact embedded ARMv7 binary
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '%s  %s\n' 6d79572a81bac29eeb7d46f7ec4020380a1bb32563b7fce288d459facb5f0bdf tots-source/Cargo.lock | sha256sum -c
+        printf '%s  %s\n' 9ab947ed1a9577e1f5a27ccb472f6817e86f3dba7267797858c2e27c5ef03400 tots-source/Providers/workspace.rs | sha256sum -c
+        unzip -p android-unsigned.apk lib/armeabi-v7a/libtots.so > "$RUNNER_TEMP/qa-embedded-tots.so"
+        cmp "$RUNNER_TEMP/qa-embedded-tots.so" Frontend/android/app/src/main/jniLibs/armeabi-v7a/libtots.so
+        sha256sum "$RUNNER_TEMP/qa-embedded-tots.so" | cut -d' ' -f1
+    - name: Bind unsigned bytes and notices to source
+      run: 'set -euo pipefail
+
+        mkdir unsigned
+
+        cp android-unsigned.apk unsigned/
+
+        cp Assets/THIRD_PARTY_NOTICES.txt unsigned/
+
+        printf ''%s\n'' c3bcdb1db50e56e57f9a8bb6aa4052883c5242f3af20c1961aa5fd3736e2a304 > unsigned/legacy_patch.sha256
+
+        printf ''%s\n'' feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade > unsigned/commit.txt
+
+        printf ''%s\n'' 93f461592d2f08249f4eec8239f868b3363ac67d7bf2be6fee2192610a712a48 > unsigned/workspace_cache_patch.sha256
+
+        sha256sum "$RUNNER_TEMP/qa-embedded-tots.so" | cut -d'' '' -f1 > unsigned/tots_armv7.sha256
+
+        cd unsigned && sha256sum android-unsigned.apk THIRD_PARTY_NOTICES.txt > SHA256SUMS'
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: unsigned-j5
+        path: unsigned/
+        retention-days: 2
+        if-no-files-found: error
+    timeout-minutes: 55
+    needs: regression
+    env:
+      ORG_GRADLE_PROJECT_laluneTargetAbi: armeabi-v7a
+      ORG_GRADLE_PROJECT_laluneApplicationId: com.lalune.lalune.j5
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: mikhail384/LaLune1
+        ref: feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade
+        persist-credentials: false
+    - name: Run mandatory candidate-owned approved app-local lifecycle/status regression; no network providers
+      run: 'set -euo pipefail
+
+        [ "$(git rev-parse HEAD)" = "feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade" ]
+
+        bash Backend/Android/Tests/qa1133/verify.sh'
+    - name: Default-disabled app adapter tests (synthetic only)
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '%s  %s\n' 65680826823c49537b4b6b5f9dc3d5cf32f8142a7cbb31244525df10a89f56b7 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-app-QA.patch'
+        printf '%s  %s\n' 195a502b769b0f7c976aea675181bfc362d58c816bc44b256bbd9b9cc61550f1 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch' | sha256sum -c
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        git apply 'Backend/Android/Tests/qa1133/tots-local-admission-state-telemetry-app.patch'
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        src=Frontend/android/app/src/main/java/com/lalune/lalune
+        javac --release 17 -d "$tmp" "$src"/PhysicalNetworkObservation.java "$src"/LocalNetworkGatePublisher.java "$src"/LocalPhysicalStateQaConfig.java "$src"/LocalPhysicalStateQaSession.java Backend/Android/Tests/LocalPhysicalStateQaSessionTest.java Backend/Android/Tests/LocalPhysicalStateTelemetryTest.java
+        java -cp "$tmp" com.lalune.lalune.LocalPhysicalStateQaSessionTest
+        java -cp "$tmp" com.lalune.lalune.LocalPhysicalStateTelemetryTest
+        git apply --check 'Backend/Android/Tests/qa1133/tots-local-admission-app-optin.patch'
+  sign-j5:
+    runs-on: ubuntu-24.04
+    needs:
+    - build-j5
+    timeout-minutes: 10
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: unsigned-j5
+        path: unsigned
+    - name: Inspect pinned, immutable unsigned input and permissions against official 1.1.32
+      env:
+        SHA: feaa5dd9baa7f9176ece7c9a0fc244aab3e67ade
+        PKG: com.lalune.lalune.j5
+        ABI: armeabi-v7a
+        ASSET: LaLune-J5.apk
+      shell: bash
+      run: "set -euo pipefail\ntrap 'echo \"::error::Unsigned preflight failed on line $LINENO\"' ERR\numask 077\ncd unsigned\ntest -f android-unsigned.apk && test ! -L android-unsigned.apk\ntest -f THIRD_PARTY_NOTICES.txt && test ! -L THIRD_PARTY_NOTICES.txt\n\
+        echo '5b2b0b78efbb54dbc349f4e43d1fa2a2de1c8d4209948ec8dc35e6abe92ecc14  THIRD_PARTY_NOTICES.txt' | sha256sum -c\necho \"Verifying immutable source commit and two-file manifest\"\ntest \"$(cat commit.txt)\" = \"$SHA\"\ntest \"$(cat legacy_patch.sha256)\" = 'c3bcdb1db50e56e57f9a8bb6aa4052883c5242f3af20c1961aa5fd3736e2a304'\n# Verify only the two explicitly\
+        \ allowed manifest paths. Never feed untrusted filenames into shell.\nawk 'NF!=2 || length($1)!=64 || $1 !~ /^[0-9a-f]+$/ || ($2!=\"android-unsigned.apk\" && $2!=\"THIRD_PARTY_NOTICES.txt\"){exit 1} END{if(NR!=2)exit 1}' SHA256SUMS\ntest \"$(sha256sum\
+        \ android-unsigned.apk THIRD_PARTY_NOTICES.txt)\" = \"$(cat SHA256SUMS)\"\nB=\"$ANDROID_HOME/build-tools/36.0.0\"\nif ! [ -x \"$B/apksigner\" ]; then echo \"Missing pinned official Build Tools\" >&2; exit 1; fi\necho \"Verifying package and version\"\
+        \n\"$B/aapt\" dump badging android-unsigned.apk > \"$RUNNER_TEMP/unsigned.badge\"\ngrep -E \"^package: \" \"$RUNNER_TEMP/unsigned.badge\"\ngrep -Fq \"name='$PKG' versionCode='1001033' versionName='1.1.33'\" \"$RUNNER_TEMP/unsigned.badge\"\nunzip\
+        \ -Z1 android-unsigned.apk > \"$RUNNER_TEMP/list\"\necho \"Verifying single ABI and all required libraries\"\nawk -F/ '/^lib\\/[^/]+\\// {print $2}' \"$RUNNER_TEMP/list\" | sort -u\ntest \"$(awk -F/ '/^lib\\/[^/]+\\// {print $2}' \"$RUNNER_TEMP/list\"\
+        \ | sort -u)\" = \"$ABI\"\nif grep -Eq '/lib(mrtt|mdtt|wdtt)\\.so$' \"$RUNNER_TEMP/list\"; then exit 1; fi\nfor l in libapp.so libflutter.so \"libclient-android-$ABI.so\" libcsqtt-link.so libcsqtt219.so \"libcsqttr-android-$ABI.so\" \"librovs-android-$ABI.so\"\
+        \ libjorey.so liblalune_soar.so liblalune_soar_tun.so libtots.so libbarhopper_v3.so libdartjni.so libdatastore_shared_counter.so libimage_processing_util_jni.so libsurface_util_jni.so; do grep -Fxq \"lib/$ABI/$l\" \"$RUNNER_TEMP/list\" || { echo\
+        \ \"::error::Missing required native library $l\"; exit 1; }; done\nunzip -p android-unsigned.apk assets/flutter_assets/assets/THIRD_PARTY_NOTICES.txt | cmp - THIRD_PARTY_NOTICES.txt\necho \"Verifying embedded notices and prior release permission\
+        \ baseline\"\n# Reject permission changes relative to the verified published APK, not merely a manifest source file.\ncase \"$ABI\" in\n  armeabi-v7a) prior_sha=1ae0838b46b218d50f644d78ba48d0a63c3dca3eeca8625323f79f05a6253563;;\n  arm64-v8a) prior_sha=8350aaeee96f56a0c7b5b58007caa7bf5803ca87240bc77bbbbab75d39ad50f5;;\n\
+        \  *) exit 1;;\nesac\ncurl -fsSL --proto '=https' --tlsv1.2 --max-time 180 \"https://github.com/mikhail384/LaLune1/releases/download/1.1.32/$ASSET\" -o \"$RUNNER_TEMP/previous.apk\"\necho \"$prior_sha  $RUNNER_TEMP/previous.apk\" | sha256sum -c\n\
+        for direction in current previous; do\n  apk=android-unsigned.apk; [ \"$direction\" = current ] || apk=\"$RUNNER_TEMP/previous.apk\"\n  \"$B/aapt\" dump permissions \"$apk\" | grep '^uses-permission' | sort -u > \"$RUNNER_TEMP/$direction.permissions\"\
+        \ndone\ncmp \"$RUNNER_TEMP/current.permissions\" \"$RUNNER_TEMP/previous.permissions\"\n# Verify provenance metadata before materializing any release secret.\n\necho \"All preflight checks passed (version, package, one ABI, libraries, permissions,\
+        \ notices, provenance)\"\n"
+    - name: Verify expected workspace patch and ARMv7 core digest before signing
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd unsigned
+        test "$(cat workspace_cache_patch.sha256)" = '93f461592d2f08249f4eec8239f868b3363ac67d7bf2be6fee2192610a712a48'
+        test "$(unzip -p android-unsigned.apk lib/armeabi-v7a/libtots.so | sha256sum | cut -d' ' -f1)" = "$(cat tots_armv7.sha256)"
+    - name: Sign only previously verified input (fresh runner, no checkout)
+      env:
+        ASSET: LaLune-J5.apk
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      shell: bash
+      run: 'set -euo pipefail
+
+        umask 077
+
+        cd unsigned
+
+        B="$ANDROID_HOME/build-tools/36.0.0"
+
+        : "${ANDROID_KEYSTORE_BASE64:?missing signing configuration}"
+
+        key=$(mktemp "$RUNNER_TEMP/qa-signing.XXXXXX")
+
+        trap ''rm -f -- "$key" "$RUNNER_TEMP/qa-aligned.apk"'' EXIT
+
+        printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+
+        "$B/zipalign" -f -P 16 4 android-unsigned.apk "$RUNNER_TEMP/qa-aligned.apk"
+
+        mkdir -p ../signed
+
+        "$B/apksigner" sign --ks "$key" --ks-key-alias my-key --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "../signed/$ASSET" "$RUNNER_TEMP/qa-aligned.apk"
+
+        '
+    - name: Verify release certificate, alignment, notices and generate checksums
+      env:
+        ASSET: LaLune-J5.apk
+      shell: bash
+      run: 'set -euo pipefail
+
+        umask 077
+
+        cd unsigned
+
+        B="$ANDROID_HOME/build-tools/36.0.0"
+
+        "$B/apksigner" verify --verbose --print-certs --min-sdk-version 24 "../signed/$ASSET" > "$RUNNER_TEMP/cert"
+
+        grep -iqF ''certificate SHA-256 digest: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0'' "$RUNNER_TEMP/cert"
+
+        grep -iEq ''v2 scheme.*true'' "$RUNNER_TEMP/cert"
+
+        "$B/zipalign" -c -P 16 4 "../signed/$ASSET"
+
+        test "$(unzip -p "../signed/$ASSET" lib/armeabi-v7a/libtots.so | sha256sum | cut -d'' '' -f1)" = "$(cat tots_armv7.sha256)"
+
+        cp THIRD_PARTY_NOTICES.txt commit.txt legacy_patch.sha256 workspace_cache_patch.sha256 tots_armv7.sha256 ../signed/
+
+        cd ../signed; sha256sum "$ASSET" THIRD_PARTY_NOTICES.txt commit.txt legacy_patch.sha256 workspace_cache_patch.sha256 tots_armv7.sha256 > SHA256SUMS
+
+        '
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: signed-j5
+        path: signed/
+        if-no-files-found: error
+        retention-days: 2
