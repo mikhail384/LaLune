@@ -53,6 +53,19 @@ jobs:
       with:
         toolchain: ${{ env.RUST_VERSION }}
         targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+    - name: Select pinned Rust for every nested crate and confirm Android target libraries
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup target add --toolchain "$RUST_VERSION" aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+        echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
+        export RUSTUP_TOOLCHAIN="$RUST_VERSION"
+        test "$(rustc --version | cut -d' ' -f2)" = "$RUST_VERSION"
+        for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+          rustup target list --installed | grep -Fx "$target"
+          test -d "$(rustc --print target-libdir --target "$target")"
+          ls "$(rustc --print target-libdir --target "$target")"/libcore-*.rlib >/dev/null
+        done
     - name: Use preinstalled Android SDK
       shell: bash
       run: "if [ -z \"${ANDROID_HOME:-}\" ] && [ -d \"/usr/local/lib/android/sdk\" ]; then\n  echo \"ANDROID_HOME=/usr/local/lib/android/sdk\" >> \"$GITHUB_ENV\"\n  echo \"ANDROID_SDK_ROOT=/usr/local/lib/android/sdk\" >> \"$GITHUB_ENV\"\nfi\necho \"ANDROID_HOME=$ANDROID_HOME\"\
