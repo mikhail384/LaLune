@@ -1,0 +1,207 @@
+name: Sign pinned LaLune1 Android compatibility variants
+on:
+  push:
+    branches: [qa/sign-1.2.9-f5ab0b9]
+    paths: ['.github/workflows/sign-lalune1-android-1.2.9.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    name: Sign immutable 1.2.9-f5ab0b9 (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: test
+            package: com.lalune.lalune.test
+            asset: LaLune-Android.apk
+            artifact_id: '17922254981'
+            artifact_digest: 'sha256:3ca3bd58f9f3fe4385d8e13f51dea036f4e4316a59186d882e5459f0b176018b'
+            apk_sha: '9b903462cd3601bec70a311420f31ec3db081d3e595f4f0056340935d2a721e5'
+            report_sha: 'fb29f08eff672747db37c73e22674fc7af13b5a27c2fa0c104ad2094b1c53787'
+            old32_sha: '8350aaeee96f56a0c7b5b58007caa7bf5803ca87240bc77bbbbab75d39ad50f5'
+            old33_sha: '6933e780d5e19271639fb290a168190dfad59ba2bbb649af562fa3aaa6b2f9a5'
+            abi: 'arm64-v8a armeabi-v7a x86_64'
+          - variant: j5
+            package: com.lalune.lalune.j5
+            asset: LaLune-J5.apk
+            artifact_id: '17922950752'
+            artifact_digest: 'sha256:6d7820b7601f5a515e3a6ca5066d725d0b6b2649a12a620cab82fc14d4c49123'
+            apk_sha: 'b2a9eb4eca89d5cfe02a79509aca8ed74269bec2e56ac70ea1d1154cdb8019b6'
+            report_sha: 'a63c87c074b08b7794b210a9e65937c9cbdfde62266a2db58c5bebb03293b164'
+            old32_sha: '1ae0838b46b218d50f644d78ba48d0a63c3dca3eeca8625323f79f05a6253563'
+            old33_sha: 'effb66472786014e0bd11105d046b486851da2bf0e44bd01ecfc09eb19748466'
+            abi: 'armeabi-v7a'
+    env:
+      SOURCE_SHA: f5ab0b9f97958327b064d57549dca2587dbaaa2e
+      SOURCE_RUN: '51974669646'
+      RELEASE_TAG: 1.2.9-f5ab0b9
+      VARIANT: ${{ matrix.variant }}
+      PKG: ${{ matrix.package }}
+      ASSET: ${{ matrix.asset }}
+      ARTIFACT_ID: ${{ matrix.artifact_id }}
+      ARTIFACT_DIGEST: ${{ matrix.artifact_digest }}
+      APK_SHA: ${{ matrix.apk_sha }}
+      REPORT_SHA: ${{ matrix.report_sha }}
+      OLD32_SHA: ${{ matrix.old32_sha }}
+      OLD33_SHA: ${{ matrix.old33_sha }}
+      ABIS: ${{ matrix.abi }}
+      CERT_SHA: 2d049715dba57f5ae7f566c436cdca1d775131a153a6f0017468f87300ad37a0
+    steps:
+      - name: Confirm exact reviewed public fork artifact provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "mikhail384/LaLune"
+          test "$GITHUB_REF" = "refs/heads/qa/sign-1.2.9-f5ab0b9"
+          gh api "repos/mikhail384/LaLune1/actions/runs/$SOURCE_RUN" > "$RUNNER_TEMP/source.json"
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha==$sha and .conclusion=="success" and .workflow_id==469347456 and .head_branch=="integration/upstream-routing-beta-20261226"' "$RUNNER_TEMP/source.json"
+          gh api "repos/mikhail384/LaLune1/actions/runs/51974669630" | jq -e --arg sha "$SOURCE_SHA" '.head_sha==$sha and .conclusion=="success" and .workflow_id==469293375'
+          gh api "repos/mikhail384/LaLune1/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/artifact.json"
+          jq -e --arg name "LaLune-compat-unsigned-$VARIANT" --arg digest "$ARTIFACT_DIGEST" --argjson run "$SOURCE_RUN" '.name==$name and .digest==$digest and .expired==false and .workflow_run.id==$run' "$RUNNER_TEMP/artifact.json"
+      - name: Download exact immutable unsigned artifact (no source checkout)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: LaLune-compat-unsigned-${{ matrix.variant }}
+          path: unsigned
+          repository: mikhail384/LaLune1
+          run-id: 51974669646
+          github-token: ${{ github.token }}
+      - name: Verify pinned APK, manifest, native binaries and prior permissions before using key
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          B="$ANDROID_HOME/build-tools/36.0.0"
+          test -x "$B/apksigner" && test -x "$B/aapt" && test -x "$B/zipalign"
+          cd unsigned
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 6
+          for n in android-unsigned.apk COMPAT_INVENTORY.json THIRD_PARTY_NOTICES.txt LICENSE.txt NOTICE.txt SHA256SUMS; do
+            test -f "$n" && test ! -L "$n"
+          done
+          echo "$APK_SHA  android-unsigned.apk" | sha256sum -c
+          echo "$REPORT_SHA  COMPAT_INVENTORY.json" | sha256sum -c
+          echo '49a374eabf01f424a2d8a09301b368402bc317c1a4e6173167784879c859f509  THIRD_PARTY_NOTICES.txt' | sha256sum -c
+          # Never trust arbitrary filenames in a downloaded checksum list.
+          test "$(sha256sum android-unsigned.apk COMPAT_INVENTORY.json THIRD_PARTY_NOTICES.txt LICENSE.txt NOTICE.txt)" = "$(cat SHA256SUMS)"
+          jq -e --arg package "$PKG" --arg variant "$VARIANT" --arg sha "$SOURCE_SHA" --arg tag "$RELEASE_TAG" --arg digest "$APK_SHA" '.result=="PASS_UNSIGNED_COMPATIBILITY_BUILD" and .application_id==$package and .variant==$variant and .source_commit==$sha and .release_tag==$tag and .version_code==1002009 and .apk_sha256==$digest and .base_apk_sha256=="5ae3828947ac94bb937c5a6a8cfa37e47fa2a04cf36a5928e4be66f938297e2c"' COMPAT_INVENTORY.json
+          "$B/aapt" dump badging android-unsigned.apk > "$RUNNER_TEMP/unsigned.badge"
+          grep -F "package: name='$PKG' versionCode='1002009' versionName='1.2.9'" "$RUNNER_TEMP/unsigned.badge"
+          grep -F "sdkVersion:'24'" "$RUNNER_TEMP/unsigned.badge"
+          "$B/aapt" dump xmltree android-unsigned.apk AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          grep -F 'android.permission.BIND_VPN_SERVICE' "$RUNNER_TEMP/manifest.txt"
+          python - <<'PY'
+          import hashlib, json, os, re, struct, zipfile
+          from pathlib import Path
+          r=json.loads(Path("COMPAT_INVENTORY.json").read_text())
+          abis=os.environ["ABIS"].split()
+          layout={"arm64-v8a":(2,183),"armeabi-v7a":(1,40),"x86_64":(2,62)}
+          patterns=["libclient-android-{abi}.so","libcsqtt219.so","libcsqttr-android-{abi}.so","librovs-android-{abi}.so","libcsqtt-link.so","libtots.so","libjorey.so","liblalune_dns.so","liblalune_soar.so","liblalune_soar_tun.so"]
+          expected={f"lib/{abi}/{p.format(abi=abi)}" for abi in abis for p in patterns}
+          cores={x["path"]:x for x in r["native_components"]}
+          assert set(cores)==expected and len(r["native_components"])==len(expected)
+          with zipfile.ZipFile("android-unsigned.apk") as z:
+              names=z.namelist()
+              assert len(names)==len(set(names)) and z.testzip() is None
+              assert {n.split("/")[1] for n in names if re.match(r"^lib/[^/]+/",n)}==set(abis)
+              assert not any(re.search(r"/lib(mrtt|mdtt|wdtt)\.so$",n) for n in names)
+              for n,item in cores.items():
+                  data=z.read(n); cls,machine=layout[n.split("/")[1]]
+                  assert len(data)==item["size"] and hashlib.sha256(data).hexdigest()==item["sha256"]
+                  assert data[:4]==b"\x7fELF" and data[4]==cls and data[5]==1 and struct.unpack_from("<H",data,18)[0]==machine
+              for abi in abis:
+                  assert all(f"lib/{abi}/{n}" in names for n in ("libapp.so","libflutter.so"))
+              assert z.read("assets/THIRD_PARTY_NOTICES.txt")==Path("THIRD_PARTY_NOTICES.txt").read_bytes()
+          print("Exact independent ABI/core preflight:",len(cores))
+          PY
+          if "$B/apksigner" verify android-unsigned.apk >/dev/null 2>&1; then
+            echo "::error::Input unexpectedly signed"; exit 1
+          fi
+          "$B/aapt" dump permissions android-unsigned.apk | grep '^uses-permission' | sort -u > "$RUNNER_TEMP/current.permissions"
+          mkdir "$RUNNER_TEMP/prior"
+          for tag in 1.1.32 1.1.33; do
+            sha="$OLD32_SHA"; [[ "$tag" == 1.1.32 ]] || sha="$OLD33_SHA"
+            prior="$RUNNER_TEMP/prior/$tag.apk"
+            curl -fsSL --proto '=https' --tlsv1.2 --max-time 180 "https://github.com/mikhail384/LaLune1/releases/download/$tag/$ASSET" -o "$prior"
+            echo "$sha  $prior" | sha256sum -c
+            "$B/aapt" dump badging "$prior" > "$RUNNER_TEMP/prior/$tag.badge"
+            grep -F "package: name='$PKG'" "$RUNNER_TEMP/prior/$tag.badge"
+            code=$(sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" "$RUNNER_TEMP/prior/$tag.badge")
+            test -n "$code" && test "$code" -lt 1002009
+            "$B/apksigner" verify --verbose --print-certs --min-sdk-version 24 "$prior" > "$RUNNER_TEMP/prior/$tag.cert"
+            test "$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/prior/$tag.cert" | tr '[:upper:]' '[:lower:]' | sort -u)" = "$CERT_SHA"
+            "$B/aapt" dump permissions "$prior" | grep '^uses-permission' | sort -u > "$RUNNER_TEMP/prior/$tag.permissions"
+            cmp "$RUNNER_TEMP/current.permissions" "$RUNNER_TEMP/prior/$tag.permissions"
+          done
+          echo "All preflight checks passed (pinned APK, package/version, all native ELF, notices, permissions, prior release certificates)."
+      - name: Sign only previously verified input (fresh runner, no checkout)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing existing signing configuration}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing existing keystore password}"
+          : "${ANDROID_KEY_PASSWORD:?Missing existing key password}"
+          cd unsigned
+          echo "$APK_SHA  android-unsigned.apk" | sha256sum -c
+          B="$ANDROID_HOME/build-tools/36.0.0"
+          key=$(mktemp "$RUNNER_TEMP/lalune-release.XXXXXX")
+          aligned=$(mktemp "$RUNNER_TEMP/lalune-aligned.XXXXXX")
+          trap 'rm -f -- "$key" "$aligned"' EXIT
+          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+          "$B/zipalign" -f -P 16 4 android-unsigned.apk "$aligned"
+          mkdir -p ../signed
+          "$B/apksigner" sign --ks "$key" --ks-key-alias my-key --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "../signed/$ASSET" "$aligned"
+      - name: Verify same certificate, APK payload, install scope and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          B="$ANDROID_HOME/build-tools/36.0.0"
+          "$B/apksigner" verify --verbose --print-certs --min-sdk-version 24 "signed/$ASSET" > "$RUNNER_TEMP/final.cert"
+          test "$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/final.cert" | tr '[:upper:]' '[:lower:]' | sort -u)" = "$CERT_SHA"
+          grep -iEq 'v2 scheme.*true' "$RUNNER_TEMP/final.cert"
+          "$B/zipalign" -c -P 16 4 "signed/$ASSET"
+          "$B/aapt" dump badging "signed/$ASSET" | grep -F "package: name='$PKG' versionCode='1002009' versionName='1.2.9'"
+          "$B/aapt" dump permissions "signed/$ASSET" | grep '^uses-permission' | sort -u > "$RUNNER_TEMP/final.permissions"
+          cmp "$RUNNER_TEMP/current.permissions" "$RUNNER_TEMP/final.permissions"
+          python - <<'PY'
+          import hashlib,json,os,pathlib,re,zipfile
+          from pathlib import Path
+          before=Path("unsigned/android-unsigned.apk"); asset=os.environ["ASSET"]; after=Path("signed")/asset
+          def contents(path):
+              with zipfile.ZipFile(path) as z:
+                  names=z.namelist()
+                  assert len(names)==len(set(names)) and z.testzip() is None
+                  return {n:hashlib.sha256(z.read(n)).hexdigest() for n in names if not re.match(r"^META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))$",n,re.I)}
+          assert contents(before)==contents(after), "Signing changed APK payload"
+          with after.open("rb") as f: signed_sha=hashlib.file_digest(f,"sha256").hexdigest()
+          unsigned=json.loads(Path("unsigned/COMPAT_INVENTORY.json").read_text())
+          prior=[]
+          for tag,key in (("1.1.32","OLD32_SHA"),("1.1.33","OLD33_SHA")):
+              badge=(Path(os.environ["RUNNER_TEMP"])/"prior"/(tag+".badge")).read_text()
+              code=int(re.search(r"^package:.*versionCode='([0-9]+)'",badge,re.M)[1])
+              prior.append({"release":tag,"sha256":os.environ[key],"application_id":os.environ["PKG"],"version_code":code,"certificate_sha256":os.environ["CERT_SHA"],"permissions_match":True})
+          result={**unsigned,"result":"PASS_SIGNED_COMPATIBILITY_RELEASE_CANDIDATE","source_artifact_id":int(os.environ["ARTIFACT_ID"]),"source_artifact_digest":os.environ["ARTIFACT_DIGEST"],"source_run":int(os.environ["SOURCE_RUN"]),"signed_apk":asset,"signed_sha256":signed_sha,"signed_size":after.stat().st_size,"expected_certificate_sha256":os.environ["CERT_SHA"],"signature_v2_verified":True,"alignment_verified":True,"apk_payload_unchanged":True,"prior_release_compatibility":prior}
+          p=Path("signed")/("ANDROID_VERIFICATION-"+os.environ["VARIANT"]+".json")
+          p.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
+          print("SIGNED_APK_SHA256="+signed_sha)
+          print("SIGNED_REPORT_SHA256="+hashlib.sha256(p.read_bytes()).hexdigest())
+          print("Verified same-package upgrade certificate and increasing version from both 1.1.32 and 1.1.33")
+          PY
+          cp unsigned/THIRD_PARTY_NOTICES.txt unsigned/LICENSE.txt unsigned/NOTICE.txt signed/
+          (cd signed && sha256sum "$ASSET" "ANDROID_VERIFICATION-$VARIANT.json" THIRD_PARTY_NOTICES.txt LICENSE.txt NOTICE.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LaLune-1.2.9-signed-${{ matrix.variant }}
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
