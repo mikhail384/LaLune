@@ -1,0 +1,37 @@
+name: Read-only LaLune1 artifact access preflight
+on:
+  push:
+    branches: [qa/sign-1.2.9-f5ab0b9]
+    paths: ['.github/workflows/preflight-lalune1-artifact.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-access-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Confirm public artifact metadata only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "mikhail384/LaLune"
+          test "$GITHUB_REF" = "refs/heads/qa/sign-1.2.9-f5ab0b9"
+          gh api "repos/mikhail384/LaLune1/actions/artifacts/17922202227" | jq -e '.name=="LaLune-compat-unsigned-test" and .digest=="sha256:a4b325f6572d1062f258d4dac5077455cd260e2d50b140b784ba4366de58bfe0" and .expired==false and .workflow_run.id==51973518605 and .workflow_run.head_sha=="ba1c5e7c09876d1947d1ee2db52bc5959ba4e6f8"'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: LaLune-compat-unsigned-test
+          path: probe
+          repository: mikhail384/LaLune1
+          run-id: 51973518605
+          github-token: ${{ github.token }}
+      - name: Verify read-only transfer, do not sign or publish
+        working-directory: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '1a801b18541462643fb7d4b2f21dace9c4b3a6a72605ac23efc07cb1638f10fb  android-unsigned.apk' | sha256sum -c
+          echo '18b990d141b116c22a8d63b8030142cd4ca4c3c7df0582fd4d4a929ca4d8448c  COMPAT_INVENTORY.json' | sha256sum -c
+          echo 'PASS public artifact read-only transfer; no key use, signing, upload or publication'
